@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -10,6 +11,10 @@ from typing import Any, Callable
 from openai import OpenAI
 
 from .config import AgentConfig
+
+
+class RunCancelledError(RuntimeError):
+    """Raised when the user cancels an in-flight model run."""
 
 _THINK_RE = re.compile(r"<think>(.*?)</think>", re.DOTALL | re.IGNORECASE)
 _XML_TOOL_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL | re.IGNORECASE)
@@ -164,6 +169,7 @@ class LocalLLMClient:
         self,
         kwargs: dict[str, Any],
         on_token: Callable[[str, str], None],
+        cancel_event: threading.Event | None = None,
     ) -> TurnResponse:
         stream_kwargs = {
             **kwargs,
@@ -194,44 +200,56 @@ class LocalLLMClient:
         prompt_tokens = 0
         completion_tokens = 0
 
-        for chunk in stream:
-            usage = getattr(chunk, "usage", None)
-            if usage is not None:
-                prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or prompt_tokens)
-                completion_tokens = int(getattr(usage, "completion_tokens", 0) or completion_tokens)
-            choices = getattr(chunk, "choices", None) or []
-            if not choices:
-                continue
-            choice = choices[0]
-            if getattr(choice, "finish_reason", None):
-                finish_reason = choice.finish_reason
-            delta = choice.delta
-            if delta is None:
-                continue
+        try:
+            for chunk in stream:
+                if cancel_event is not None and cancel_event.is_set():
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+                    raise RunCancelledError("Cancelled by user.")
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or prompt_tokens)
+                    completion_tokens = int(getattr(usage, "completion_tokens", 0) or completion_tokens)
+                choices = getattr(chunk, "choices", None) or []
+                if not choices:
+                    continue
+                choice = choices[0]
+                if getattr(choice, "finish_reason", None):
+                    finish_reason = choice.finish_reason
+                delta = choice.delta
+                if delta is None:
+                    continue
 
-            rc = getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None)
-            if rc:
-                reasoning_parts.append(str(rc))
-                on_token("thinking", str(rc))
+                rc = getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None)
+                if rc:
+                    reasoning_parts.append(str(rc))
+                    on_token("thinking", str(rc))
 
-            piece = getattr(delta, "content", None)
-            if piece:
-                content_parts.append(str(piece))
-                on_token("content", str(piece))
+                piece = getattr(delta, "content", None)
+                if piece:
+                    content_parts.append(str(piece))
+                    on_token("content", str(piece))
 
-            delta_tcs = getattr(delta, "tool_calls", None) or []
-            for dtc in delta_tcs:
-                idx = int(getattr(dtc, "index", 0) or 0)
-                slot = tc_acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
-                if getattr(dtc, "id", None):
-                    slot["id"] = str(dtc.id)
-                fn = getattr(dtc, "function", None)
-                if fn is not None:
-                    if getattr(fn, "name", None):
-                        slot["name"] += str(fn.name)
-                        on_token("tool_call", slot["name"])
-                    if getattr(fn, "arguments", None):
-                        slot["arguments"] += str(fn.arguments)
+                delta_tcs = getattr(delta, "tool_calls", None) or []
+                for dtc in delta_tcs:
+                    idx = int(getattr(dtc, "index", 0) or 0)
+                    slot = tc_acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                    if getattr(dtc, "id", None):
+                        slot["id"] = str(dtc.id)
+                    fn = getattr(dtc, "function", None)
+                    if fn is not None:
+                        if getattr(fn, "name", None):
+                            slot["name"] += str(fn.name)
+                            on_token("tool_call", slot["name"])
+                        if getattr(fn, "arguments", None):
+                            slot["arguments"] += str(fn.arguments)
+        finally:
+            try:
+                stream.close()
+            except Exception:
+                pass
 
         elapsed = max(time.perf_counter() - t0, 1e-6)
         raw_tcs = [
@@ -255,7 +273,10 @@ class LocalLLMClient:
         tools: list[dict[str, Any]] | None = None,
         *,
         on_token: Callable[[str, str], None] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> TurnResponse:
+        if cancel_event is not None and cancel_event.is_set():
+            raise RunCancelledError("Cancelled by user.")
         kwargs: dict[str, Any] = {
             "model": self.config.model,
             "messages": messages,
@@ -272,7 +293,7 @@ class LocalLLMClient:
             kwargs["reasoning_effort"] = "medium"
 
         if on_token is not None:
-            return self._chat_stream(kwargs, on_token)
+            return self._chat_stream(kwargs, on_token, cancel_event=cancel_event)
 
         t0 = time.perf_counter()
         try:

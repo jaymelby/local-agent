@@ -16,7 +16,7 @@ lms load ornith-1.5-9b --gpu max -c 32768 --identifier ornith-1.5-9b -y
 
 ### 2. Run in your Browser (Localhost Web UI — Recommended)
 
-Launch the loopback-only (`127.0.0.1`) web UI with live streaming progress, elapsed timer, native Windows folder picker (`Browse…`), in-browser Recipe Editor (`+ New` / edit `✎`), inline batch-approval checkboxes, and a **Stop Server & Close Page** button:
+Launch the loopback-only (`127.0.0.1`) web UI with live streaming progress, elapsed timer, Markdown tables/code rendering, **Stop Run** mid-stream cancel, native Windows folder picker (`Browse…`), in-browser Recipe Editor (`+ New` / edit `✎`), **Foundry Local** auto-discovery, inline batch-approval checkboxes, and a **Stop Server & Close Page** button:
 
 ```powershell
 # Launch and open http://127.0.0.1:8765 automatically
@@ -109,7 +109,7 @@ uv run local-agent `
 - **Batch approval table + reversible `--undo`:** Multi-file tool batches are displayed in one summary table (`y` = approve all / `n` = cancel / `s` = step-by-step), and every executed move/folder creation is logged to `.local_agent_history.json` so you can revert a run with `uv run local-agent --undo`.
 - **Recycle Bin only:** `trash_file` uses `send2trash` (OS Recycle Bin) — there is no permanent delete tool, and allowed root folders can never be moved or trashed.
 - **No silent overwrites:** `move_or_rename` and `write_text_file` refuse to overwrite existing files by default; newly created files from `write_text_file` are tracked for `--undo`.
-- **Offline document intelligence:** `read_document` extracts text and tables locally from `.pdf`, `.docx`, `.xlsx`, and `.pptx` files without uploading anything to the cloud.
+- **Offline document & archive intelligence:** `read_document` extracts text and tables locally from `.pdf`, `.docx`, `.xlsx`, and `.pptx`; `search_in_files` searches across text & Office/PDF documents; `inspect_zip` + `find_near_duplicates` verify 100%-extracted `.zip` archives and `(1)`/same-size duplicate installers before recommending Recycle Bin cleanup.
 - **Safe Windows desktop & clipboard bridge:** `list_open_windows`, `inspect_window_ui`, and `read_clipboard` are read-only; `write_clipboard` and `open_path` require approval, and `open_path` blocks direct execution of `.exe`/`.msi`/script files (allowing safe Explorer reveal instead).
 
 ---

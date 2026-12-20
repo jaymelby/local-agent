@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from .client import LocalLLMClient, TurnResponse
+from .client import LocalLLMClient, RunCancelledError, TurnResponse
 from .config import AgentConfig
 from .history import HistoryStore
 from .safety import PathGuard, SafetyError
@@ -169,8 +170,10 @@ class LocalAgent:
         *,
         keep_history: bool = False,
         on_event: Callable[[dict[str, Any]], None] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> AgentRunResult:
         emit = on_event or self.on_event
+        conv_len_before = len(self._conversation)
         if keep_history:
             if not self._conversation:
                 self._conversation.append({"role": "system", "content": self._build_system_prompt()})
@@ -191,8 +194,14 @@ class LocalAgent:
         final_answer = ""
         op_start_idx = len(self.fs_tools.executed_ops)
         hit_max_steps = False
+        cancelled = False
+        last_step = 0
 
         for step in range(1, self.config.max_steps + 1):
+            last_step = step
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                break
             self._trim_messages_to_budget(messages)
             if emit:
                 emit({"type": "step_start", "step": step, "model": self.config.model})
@@ -202,12 +211,20 @@ class LocalAgent:
             else:
                 token_cb = None
 
-            if token_cb is not None:
-                turn: TurnResponse = self.llm.chat(
-                    messages, tools=self._openai_tools, on_token=token_cb
-                )
-            else:
-                turn = self.llm.chat(messages, tools=self._openai_tools)
+            try:
+                if token_cb is not None and cancel_event is not None:
+                    turn: TurnResponse = self.llm.chat(
+                        messages, tools=self._openai_tools, on_token=token_cb, cancel_event=cancel_event
+                    )
+                elif token_cb is not None:
+                    turn = self.llm.chat(
+                        messages, tools=self._openai_tools, on_token=token_cb
+                    )
+                else:
+                    turn = self.llm.chat(messages, tools=self._openai_tools)
+            except RunCancelledError:
+                cancelled = True
+                break
             total_latency += turn.latency_s
             total_prompt += turn.prompt_tokens
             total_completion += turn.completion_tokens
@@ -248,8 +265,14 @@ class LocalAgent:
             messages.append(assistant_msg)
 
             turn_approvals = self._resolve_turn_approvals(turn.tool_calls)
+            if cancel_event is not None and cancel_event.is_set():
+                cancelled = True
+                break
 
             for tc in turn.tool_calls:
+                if cancel_event is not None and cancel_event.is_set():
+                    cancelled = True
+                    break
                 if emit:
                     emit(
                         {
@@ -325,6 +348,11 @@ class LocalAgent:
         else:
             hit_max_steps = True
 
+        if cancelled and keep_history:
+            # Roll back incomplete mid-turn tool messages so next prompt stays valid
+            del self._conversation[conv_len_before:]
+            final_answer = "Run cancelled by user."
+
         new_ops = self.fs_tools.executed_ops[op_start_idx:]
         if new_ops and self.history is not None and not self.config.dry_run:
             self.history.record_run(user_prompt, list(self.guard.allowed_roots), new_ops)
@@ -332,7 +360,7 @@ class LocalAgent:
         avg_tps = round(total_completion / total_latency, 2) if total_latency > 0 else 0.0
         return AgentRunResult(
             final_answer=final_answer or "(Reached max_steps without a final text response.)",
-            steps=step if not hit_max_steps else self.config.max_steps,
+            steps=last_step if not hit_max_steps else self.config.max_steps,
             total_latency_s=round(total_latency, 2),
             total_prompt_tokens=total_prompt,
             total_completion_tokens=total_completion,

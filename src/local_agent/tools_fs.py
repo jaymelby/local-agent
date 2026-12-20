@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,6 +14,12 @@ from send2trash import send2trash
 
 from .docs import extract_document_text
 from .safety import PathGuard, SafetyError
+
+_COPY_SUFFIX_RE = re.compile(r"(\s*\(\d+\)|\s*[-_ ]?copy(\s*\d*)?)$", re.IGNORECASE)
+_SEARCHABLE_TEXT_EXTS: frozenset[str] = frozenset(
+    {".txt", ".md", ".csv", ".json", ".yaml", ".yml", ".toml", ".ini", ".log", ".html", ".htm", ".eml", ".py", ".js", ".ts", ".ps1"}
+)
+_SEARCHABLE_DOC_EXTS: frozenset[str] = frozenset({".pdf", ".docx", ".xlsx", ".xlsm", ".pptx"})
 
 
 @dataclass(slots=True)
@@ -197,6 +205,75 @@ class FilesystemTools:
                 },
                 mutating=False,
                 handler=self.find_duplicates,
+            ),
+            ToolSpec(
+                name="find_near_duplicates",
+                description=(
+                    "Find likely near-duplicate files such as '(1)'/'copy' download variants, "
+                    "same-size file pairs, and .zip archives that already have a matching sibling folder."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Directory to inspect (default '.').",
+                        },
+                    },
+                    "required": [],
+                },
+                mutating=False,
+                handler=self.find_near_duplicates,
+            ),
+            ToolSpec(
+                name="inspect_zip",
+                description=(
+                    "Inspect the file listing and total uncompressed size of a .zip archive inside allowed directories, "
+                    "and optionally check whether a matching sibling directory already contains its extracted files."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Relative or allowed path to the .zip archive.",
+                        },
+                        "compare_sibling": {
+                            "type": "boolean",
+                            "description": "If true (default), compare archive entries against a same-named sibling folder.",
+                        },
+                    },
+                    "required": ["path"],
+                },
+                mutating=False,
+                handler=self.inspect_zip,
+            ),
+            ToolSpec(
+                name="search_in_files",
+                description=(
+                    "Search for a keyword or regex pattern across text, Markdown, CSV, PDF, DOCX, XLSX, and PPTX "
+                    "files inside an allowed directory. Returns matching file paths and concise snippets."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "Keyword or regular expression to search for (case-insensitive).",
+                        },
+                        "path": {
+                            "type": "string",
+                            "description": "Directory to search (default '.').",
+                        },
+                        "recursive": {
+                            "type": "boolean",
+                            "description": "If true (default), search subdirectories (skipping node_modules/.git/.venv).",
+                        },
+                    },
+                    "required": ["query"],
+                },
+                mutating=False,
+                handler=self.search_in_files,
             ),
             ToolSpec(
                 name="create_dir",
@@ -402,6 +479,182 @@ class FilesystemTools:
             "total_duplicate_groups": len(all_duplicates),
             "truncated": truncated,
             "duplicate_groups": all_duplicates[:max_groups],
+        }
+
+    def find_near_duplicates(self, args: dict[str, Any]) -> dict[str, Any]:
+        target = self.guard.resolve_path(args.get("path", "."), must_exist=True)
+        if not target.is_dir():
+            raise NotADirectoryError(f"Not a directory: '{args.get('path')}'")
+
+        files: list[Path] = []
+        dirs_lower: dict[str, Path] = {}
+        for item in sorted(target.iterdir()):
+            if item.is_dir():
+                dirs_lower[item.name.lower()] = item
+            elif item.is_file() and not self.guard.is_protected_os_file(item):
+                files.append(item)
+
+        # 1. Name-variant groups (e.g. "Claude Setup.exe" vs "Claude Setup (1).exe", "foo_copy.txt")
+        by_canonical: dict[tuple[str, str], list[str]] = {}
+        by_size: dict[int, list[str]] = {}
+        zips_with_sibling: list[dict[str, Any]] = []
+
+        for p in files:
+            base_stem = _COPY_SUFFIX_RE.sub("", p.stem).strip().lower()
+            ext = p.suffix.lower()
+            disp = self.guard.to_display_path(p)
+            by_canonical.setdefault((base_stem, ext), []).append(disp)
+            try:
+                sz = p.stat().st_size
+                if sz > 0:
+                    by_size.setdefault(sz, []).append(disp)
+            except OSError:
+                pass
+            if ext == ".zip" and p.stem.lower() in dirs_lower:
+                sib = dirs_lower[p.stem.lower()]
+                zips_with_sibling.append(
+                    {
+                        "zip": disp,
+                        "zip_size": _human_size(p.stat().st_size),
+                        "sibling_dir": self.guard.to_display_path(sib),
+                    }
+                )
+
+        name_variants = [
+            {"base": f"{stem}{ext}", "files": group}
+            for (stem, ext), group in by_canonical.items()
+            if len(group) > 1
+        ]
+        same_size_pairs = [
+            {"size": _human_size(sz), "files": group}
+            for sz, group in by_size.items()
+            if len(group) > 1
+        ]
+        return {
+            "scanned": self.guard.to_display_path(target),
+            "name_variant_groups": name_variants[:30],
+            "same_size_groups": same_size_pairs[:30],
+            "zips_with_matching_folder": zips_with_sibling[:30],
+        }
+
+    def inspect_zip(self, args: dict[str, Any]) -> dict[str, Any]:
+        target = self.guard.resolve_path(args["path"], must_exist=True)
+        if not target.is_file() or target.suffix.lower() != ".zip":
+            raise ValueError(f"Not a .zip file: '{args['path']}'")
+
+        compare_sibling = bool(args.get("compare_sibling", True))
+        with zipfile.ZipFile(target, "r") as zf:
+            infos = [i for i in zf.infolist() if not i.is_dir()]
+            total_uncompressed = sum(i.file_size for i in infos)
+            sample_entries = [
+                f"{_human_size(i.file_size)} | {i.filename}"
+                for i in infos[:40]
+            ]
+
+            sibling_report: dict[str, Any] | None = None
+            if compare_sibling:
+                sibling_dir = target.parent / target.stem
+                if sibling_dir.is_dir():
+                    matched = 0
+                    missing_sample: list[str] = []
+                    for info in infos:
+                        rel = Path(info.filename)
+                        # Support both direct extraction (sibling/a.txt) and top-folder wrap (sibling/stem/a.txt -> sibling/a.txt)
+                        direct = sibling_dir / rel
+                        stripped = (
+                            sibling_dir / Path(*rel.parts[1:])
+                            if len(rel.parts) > 1 and rel.parts[0].lower() == target.stem.lower()
+                            else None
+                        )
+                        exists = direct.is_file() or (stripped is not None and stripped.is_file())
+                        if exists:
+                            matched += 1
+                        elif len(missing_sample) < 10:
+                            missing_sample.append(info.filename)
+                    ratio = round((matched / len(infos)) * 100, 1) if infos else 100.0
+                    sibling_report = {
+                        "sibling_dir": self.guard.to_display_path(sibling_dir),
+                        "files_in_zip": len(infos),
+                        "files_present_in_sibling": matched,
+                        "already_extracted_percent": ratio,
+                        "missing_sample": missing_sample,
+                    }
+
+        return {
+            "zip": self.guard.to_display_path(target),
+            "compressed_size": _human_size(target.stat().st_size),
+            "uncompressed_size": _human_size(total_uncompressed),
+            "file_count": len(infos),
+            "sample_entries": sample_entries,
+            "truncated": len(infos) > 40,
+            "sibling_comparison": sibling_report,
+        }
+
+    def search_in_files(self, args: dict[str, Any]) -> dict[str, Any]:
+        query = str(args.get("query", "")).strip()
+        if not query:
+            raise ValueError("query is required.")
+        target = self.guard.resolve_path(args.get("path", "."), must_exist=True)
+        if not target.is_dir():
+            raise NotADirectoryError(f"Not a directory: '{args.get('path')}'")
+
+        recursive = bool(args.get("recursive", True))
+        try:
+            pattern = re.compile(query, re.IGNORECASE)
+        except re.error:
+            pattern = re.compile(re.escape(query), re.IGNORECASE)
+
+        iterator = target.rglob("*") if recursive else target.iterdir()
+        matches: list[dict[str, Any]] = []
+        files_scanned = 0
+        max_matches = 35
+        max_files = 250
+
+        for p in sorted(iterator):
+            if len(matches) >= max_matches or files_scanned >= max_files:
+                break
+            if not p.is_file() or self.guard.is_protected_os_file(p):
+                continue
+            if recursive and _is_in_skipped_dir(p, target):
+                continue
+            ext = p.suffix.lower()
+            if ext not in _SEARCHABLE_TEXT_EXTS and ext not in _SEARCHABLE_DOC_EXTS:
+                continue
+            try:
+                if p.stat().st_size > 15 * 1024 * 1024:
+                    continue
+            except OSError:
+                continue
+
+            files_scanned += 1
+            try:
+                if ext in _SEARCHABLE_TEXT_EXTS:
+                    text = p.read_bytes()[:65_536].decode("utf-8", errors="replace")
+                else:
+                    text = extract_document_text(p, max_chars=20_000, max_pages=10).get("content", "")
+            except Exception:
+                continue
+
+            m = pattern.search(text)
+            if not m:
+                continue
+            start = max(0, m.start() - 60)
+            end = min(len(text), m.end() + 100)
+            snippet = " ".join(text[start:end].split())
+            matches.append(
+                {
+                    "path": self.guard.to_display_path(p),
+                    "snippet": snippet,
+                }
+            )
+
+        return {
+            "query": query,
+            "directory": self.guard.to_display_path(target),
+            "files_scanned": files_scanned,
+            "match_count": len(matches),
+            "truncated": len(matches) >= max_matches or files_scanned >= max_files,
+            "matches": matches,
         }
 
     def create_dir(self, args: dict[str, Any]) -> dict[str, Any]:

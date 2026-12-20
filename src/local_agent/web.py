@@ -4,7 +4,9 @@ import argparse
 import asyncio
 import json
 import queue
+import re
 import secrets
+import shutil
 import subprocess
 import threading
 import webbrowser
@@ -98,6 +100,44 @@ if ($res -eq [System.Windows.Forms.DialogResult]::OK) {{
     return selected if selected else None
 
 
+def _discover_foundry_local() -> dict[str, Any]:
+    """Detect a running Microsoft Foundry Local service URL and loaded models."""
+    foundry_exe = shutil.which("foundry")
+    if not foundry_exe:
+        return {"found": False, "error": "Foundry CLI (`foundry`) not found on PATH."}
+    url_match: str | None = None
+    for subcmd in (["service", "status"], ["server", "status"]):
+        try:
+            proc = subprocess.run(
+                [foundry_exe, *subcmd],
+                capture_output=True,
+                text=True,
+                timeout=8,
+            )
+            combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+            m = re.search(r"https?://(?:127\.0\.0\.1|localhost):\d+", combined)
+            if m:
+                url_match = m.group(0).rstrip("/")
+                break
+        except Exception:
+            continue
+    if not url_match:
+        return {
+            "found": False,
+            "error": "Foundry Local service is not running. Start it with `foundry service start` or `foundry model run qwen3.5-9b`.",
+        }
+    base_url = f"{url_match}/v1"
+    models: list[str] = []
+    try:
+        r = httpx.get(f"{base_url}/models", timeout=3.0)
+        if r.status_code == 200:
+            data = r.json().get("data", [])
+            models = [str(item["id"]) for item in data if isinstance(item, dict) and item.get("id")]
+    except Exception:
+        pass
+    return {"found": True, "base_url": base_url, "models": models}
+
+
 class WebBridgeState:
     """Thread-safe holder for the active LocalAgent session and pending UI approvals."""
 
@@ -108,14 +148,17 @@ class WebBridgeState:
         recipes_dir: Path | None = None,
         shutdown_callback: Callable[[], None] | None = None,
         folder_picker: Callable[[str | None], str | None] | None = None,
+        foundry_discoverer: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self.config = config
         self.recipes_dir = recipes_dir
         self.shutdown_callback = shutdown_callback
         self.folder_picker = folder_picker or _pick_folder_windows
+        self.foundry_discoverer = foundry_discoverer or _discover_foundry_local
         self.token = secrets.token_urlsafe(24)
         self.lock = threading.Lock()
         self.run_lock = threading.Lock()
+        self.active_cancel: threading.Event | None = None
         self.pending: dict[str, _PendingApproval] = {}
         self.agent = self._make_agent()
 
@@ -190,12 +233,14 @@ def create_app(
     recipes_dir: Path | None = None,
     shutdown_callback: Callable[[], None] | None = None,
     folder_picker: Callable[[str | None], str | None] | None = None,
+    foundry_discoverer: Callable[[], dict[str, Any]] | None = None,
 ) -> tuple[FastAPI, WebBridgeState]:
     state = WebBridgeState(
         config,
         recipes_dir=recipes_dir,
         shutdown_callback=shutdown_callback,
         folder_picker=folder_picker,
+        foundry_discoverer=foundry_discoverer,
     )
     app = FastAPI(title="local-agent localhost bridge", docs_url=None, redoc_url=None)
 
@@ -281,6 +326,33 @@ def create_app(
         _require_token(x_local_agent_token)
         state.agent.reset_conversation()
         return {"ok": True}
+
+    @app.post("/api/cancel")
+    def post_cancel(x_local_agent_token: str | None = Header(default=None)) -> dict[str, Any]:
+        _require_token(x_local_agent_token)
+        ev = state.active_cancel
+        if ev is not None:
+            ev.set()
+        # Also unblock any pending approval wait immediately
+        for pending in list(state.pending.values()):
+            pending.decisions = [False] * len(pending.decisions)
+            pending.event.set()
+        return {"ok": True, "had_active_run": ev is not None}
+
+    @app.post("/api/discover-foundry")
+    async def post_discover_foundry(
+        x_local_agent_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _require_token(x_local_agent_token)
+        info = await asyncio.to_thread(state.foundry_discoverer)
+        if not info.get("found"):
+            return info
+        upd = ConfigUpdate(
+            base_url=info["base_url"],
+            model=info["models"][0] if info.get("models") else None,
+        )
+        new_state = state.update_config(upd)
+        return {**info, "state": new_state}
 
     @app.post("/api/undo")
     def post_undo(
@@ -369,11 +441,18 @@ def create_app(
                 emit({"type": "error", "message": "Another run is already in progress. Wait for it to finish."})
                 event_q.put(None)
                 return
+            cancel_ev = threading.Event()
+            state.active_cancel = cancel_ev
             try:
                 if recipe_title:
                     emit({"type": "info", "message": f"Running recipe: {recipe_title}"})
                 state.agent.batch_approval_callback = ui_batch_approval
-                res = state.agent.run(prompt_text, keep_history=True, on_event=emit)
+                res = state.agent.run(
+                    prompt_text,
+                    keep_history=True,
+                    on_event=emit,
+                    cancel_event=cancel_ev,
+                )
                 emit(
                     {
                         "type": "done",
@@ -383,6 +462,7 @@ def create_app(
                         "avg_tok_per_s": res.avg_tok_per_s,
                         "tool_call_count": len(res.tool_calls),
                         "recorded_mutations": res.recorded_mutations,
+                        "cancelled": cancel_ev.is_set(),
                         "state": state.snapshot(),
                     }
                 )
@@ -391,6 +471,7 @@ def create_app(
                 detail = getattr(resp, "text", None) or str(exc)
                 emit({"type": "error", "message": f"{type(exc).__name__}: {detail[:900]}"})
             finally:
+                state.active_cancel = None
                 state.run_lock.release()
                 event_q.put(None)
 

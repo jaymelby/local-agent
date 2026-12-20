@@ -420,7 +420,7 @@ def test_web_bridge_auth_and_sse_streaming_with_approval(tmp_path: Path) -> None
             ),
         ]
     )
-    state.agent.llm.chat = lambda messages, tools=None, on_token=None: next(turns)  # type: ignore[method-assign]
+    state.agent.llm.chat = lambda messages, tools=None, on_token=None, cancel_event=None: next(turns)  # type: ignore[method-assign]
 
     client = TestClient(app)
 
@@ -536,3 +536,119 @@ def test_web_recipe_crud_folder_picker_and_shutdown(tmp_path: Path) -> None:
     assert r_stop.status_code == 200
     time.sleep(0.35)
     assert shutdown_called["flag"] is True
+
+
+def test_archive_near_duplicate_and_content_search_tools(tmp_path: Path) -> None:
+    import zipfile
+    import docx
+
+    sandbox = tmp_path / "sandbox"
+    sandbox.mkdir()
+
+    # Build a zip and an already-extracted sibling folder
+    extracted = sandbox / "project_alpha"
+    extracted.mkdir()
+    (extracted / "README.md").write_text("Claim E2J79746 timeline notes.", encoding="utf-8")
+    (extracted / "data.txt").write_text("hello world", encoding="utf-8")
+    with zipfile.ZipFile(sandbox / "project_alpha.zip", "w") as zf:
+        zf.writestr("project_alpha/README.md", "Claim E2J79746 timeline notes.")
+        zf.writestr("project_alpha/data.txt", "hello world")
+
+    # Near-duplicate installers & ignored node_modules file
+    (sandbox / "Claude Setup.exe").write_bytes(b"A" * 512)
+    (sandbox / "Claude Setup (1).exe").write_bytes(b"B" * 512)
+    nm = sandbox / "project_alpha" / "node_modules" / "pkg"
+    nm.mkdir(parents=True)
+    (nm / "ignored.txt").write_text("Claim E2J79746 should be skipped here", encoding="utf-8")
+
+    # DOCX with searchable text
+    d = docx.Document()
+    d.add_paragraph("Reference: Claim E2J79746 approved on 2026-05-15.")
+    d.save(str(sandbox / "claim_update.docx"))
+
+    guard = PathGuard([sandbox])
+    tools = FilesystemTools(guard, dry_run=False)
+
+    # 1. inspect_zip detects 100% extraction in sibling folder
+    zinfo = tools.inspect_zip({"path": "project_alpha.zip"})
+    assert zinfo["file_count"] == 2
+    assert zinfo["sibling_comparison"]["already_extracted_percent"] == 100.0
+
+    # 2. find_near_duplicates catches (1) variant, same-size pair, and zip+sibling
+    nd = tools.find_near_duplicates({"path": "."})
+    assert any(g["base"] == "claude setup.exe" for g in nd["name_variant_groups"])
+    assert any("Claude Setup.exe" in g["files"] for g in nd["same_size_groups"])
+    assert any(z["zip"] == "project_alpha.zip" for z in nd["zips_with_matching_folder"])
+
+    # 3. search_in_files finds matches across .md and .docx while skipping node_modules
+    sr = tools.search_in_files({"query": "E2J79746", "path": "."})
+    matched_paths = {m["path"] for m in sr["matches"]}
+    assert "project_alpha/README.md" in matched_paths
+    assert "claim_update.docx" in matched_paths
+    assert not any("node_modules" in p for p in matched_paths)
+
+
+def test_web_cancel_run_and_foundry_discovery(tmp_path: Path) -> None:
+    import json
+    import threading
+    from fastapi.testclient import TestClient
+    from local_agent.client import ParsedToolCall, TurnResponse
+    from local_agent.config import AgentConfig
+    from local_agent.web import create_app
+
+    sandbox = seed_sandbox(tmp_path / "sandbox", reset=True)
+    cfg = AgentConfig(
+        allowed_roots=[sandbox],
+        history_file=tmp_path / "hist.json",
+        enable_windows_tools=False,
+    )
+    app, state = create_app(
+        cfg,
+        foundry_discoverer=lambda: {
+            "found": True,
+            "base_url": "http://127.0.0.1:56009/v1",
+            "models": ["qwen3.5-9b-openvino-gpu"],
+        },
+    )
+    client = TestClient(app)
+    hdrs = {"X-Local-Agent-Token": state.token}
+
+    # Foundry discovery updates base_url + model cleanly
+    r_f = client.post("/api/discover-foundry", headers=hdrs)
+    assert r_f.status_code == 200
+    assert r_f.json()["found"] is True
+    assert r_f.json()["state"]["base_url"] == "http://127.0.0.1:56009/v1"
+    assert r_f.json()["state"]["model"] == "qwen3.5-9b-openvino-gpu"
+
+    # Cancel active run while paused on an approval request
+    turns = iter(
+        [
+            TurnResponse(
+                content="",
+                thinking="",
+                tool_calls=[
+                    ParsedToolCall(id="c1", name="create_dir", arguments={"path": "never_created"})
+                ],
+            )
+        ]
+    )
+    state.agent.llm.chat = lambda messages, tools=None, on_token=None, cancel_event=None: next(turns)  # type: ignore[method-assign]
+
+    events: list[dict] = []
+    with client.stream("POST", "/api/chat/stream", headers=hdrs, json={"prompt": "Create dir"}) as resp:
+        assert resp.status_code == 200
+        for line in resp.iter_lines():
+            if not line.startswith("data: "):
+                continue
+            ev = json.loads(line[6:])
+            events.append(ev)
+            if ev["type"] == "approval_request":
+                threading.Thread(
+                    target=lambda: client.post("/api/cancel", headers=hdrs),
+                    daemon=True,
+                ).start()
+
+    done_events = [e for e in events if e["type"] == "done"]
+    assert len(done_events) == 1
+    assert done_events[0]["cancelled"] is True
+    assert not (sandbox / "never_created").exists()

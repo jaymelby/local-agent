@@ -218,6 +218,47 @@
   .act-info { color: var(--accent); }
   .act-muted { color: var(--muted); }
   .answer-body { white-space: pre-wrap; word-break: break-word; }
+  .answer-body.md { white-space: normal; }
+  .answer-body.md h1, .answer-body.md h2, .answer-body.md h3 {
+    margin: 10px 0 6px 0;
+    line-height: 1.3;
+    color: var(--text);
+  }
+  .answer-body.md h1 { font-size: 17px; }
+  .answer-body.md h2 { font-size: 15.5px; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+  .answer-body.md h3 { font-size: 14px; color: var(--accent); }
+  .answer-body.md p { margin: 6px 0; }
+  .answer-body.md ul, .answer-body.md ol { margin: 6px 0 6px 20px; padding: 0; }
+  .answer-body.md li { margin: 3px 0; }
+  .answer-body.md code {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+  }
+  .answer-body.md pre {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    overflow-x: auto;
+    margin: 8px 0;
+  }
+  .answer-body.md pre code { border: none; padding: 0; background: transparent; }
+  .answer-body.md table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 8px 0;
+    font-size: 13px;
+  }
+  .answer-body.md th, .answer-body.md td {
+    border: 1px solid var(--border);
+    padding: 6px 8px;
+    text-align: left;
+  }
+  .answer-body.md th { background: var(--panel-2); font-weight: 600; }
   .approval-card {
     background: rgba(210,153,34,0.1);
     border: 1px solid rgba(210,153,34,0.55);
@@ -321,6 +362,7 @@
       <input type="text" id="baseUrl" />
       <div class="pill-row">
         <button class="pill" onclick="setUrl('http://127.0.0.1:1234/v1')">LM Studio</button>
+        <button class="pill" onclick="discoverFoundry()">Foundry Local</button>
         <button class="pill" onclick="setUrl('http://127.0.0.1:11434/v1')">Ollama</button>
       </div>
     </div>
@@ -377,7 +419,10 @@
         <span class="dot" id="statusDot"></span>
         <span id="statusText">Idle — ready</span>
       </div>
-      <div style="color:var(--muted); font-family:var(--mono); font-size:12px;" id="statusMeta"></div>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span style="color:var(--muted); font-family:var(--mono); font-size:12px;" id="statusMeta"></span>
+        <button class="btn btn-danger btn-xs" id="cancelRunBtn" style="display:none;" onclick="cancelActiveRun()">Stop Run</button>
+      </div>
     </div>
 
     <div class="chat-scroll" id="chatScroll">
@@ -441,6 +486,8 @@ function setStatus(text, isBusy = false, meta = "") {
   dot.classList.toggle("busy", isBusy);
   if (meta !== null) document.getElementById("statusMeta").textContent = meta;
   document.getElementById("sendBtn").disabled = isBusy || serverStopped;
+  const cancelBtn = document.getElementById("cancelRunBtn");
+  if (cancelBtn) cancelBtn.style.display = isBusy ? "inline-block" : "none";
   busy = isBusy;
   if (isBusy && !timerHandle) {
     runStartMs = Date.now();
@@ -452,6 +499,114 @@ function setStatus(text, isBusy = false, meta = "") {
     clearInterval(timerHandle);
     timerHandle = null;
   }
+}
+
+async function discoverFoundry() {
+  if (busy || serverStopped) return;
+  setStatus("Checking Foundry Local...", false, "");
+  const r = await fetch("/api/discover-foundry", { method: "POST", headers: headers() });
+  const data = await r.json();
+  if (data.found && data.state) {
+    renderState(data.state);
+    setStatus(`Connected to Foundry Local (${data.base_url})`, false, data.state.model);
+  } else {
+    setStatus(data.error || "Foundry Local not detected", false, "");
+  }
+}
+
+async function cancelActiveRun() {
+  if (!busy) return;
+  document.getElementById("cancelRunBtn").disabled = true;
+  document.getElementById("statusText").textContent = "Cancelling run...";
+  try {
+    await fetch("/api/cancel", { method: "POST", headers: headers() });
+  } finally {
+    document.getElementById("cancelRunBtn").disabled = false;
+  }
+}
+
+function renderInlineMd(escaped) {
+  return escaped
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
+}
+
+function renderMarkdown(raw) {
+  const text = String(raw || "");
+  // Split out fenced code blocks first so we never transform inside them
+  const parts = text.split(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g);
+  let out = "";
+  for (let i = 0; i < parts.length; i += 3) {
+    const prose = parts[i] || "";
+    const lines = prose.split(/\r?\n/);
+    let j = 0;
+    while (j < lines.length) {
+      const line = lines[j];
+      const trimmed = line.trim();
+      if (!trimmed) { j++; continue; }
+
+      // Markdown table detection
+      if (trimmed.includes("|") && j + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(lines[j + 1])) {
+        const parseRow = (row) => row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => renderInlineMd(escapeHtml(c.trim())));
+        const hdrs = parseRow(line);
+        j += 2;
+        let bodyRows = "";
+        while (j < lines.length && lines[j].trim().includes("|")) {
+          const cells = parseRow(lines[j]);
+          bodyRows += "<tr>" + cells.map(c => `<td>${c}</td>`).join("") + "</tr>";
+          j++;
+        }
+        out += `<table><thead><tr>${hdrs.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${bodyRows}</tbody></table>`;
+        continue;
+      }
+
+      // Headings
+      const hm = trimmed.match(/^(#{1,3})\s+(.*)$/);
+      if (hm) {
+        const lvl = hm[1].length;
+        out += `<h${lvl}>${renderInlineMd(escapeHtml(hm[2]))}</h${lvl}>`;
+        j++;
+        continue;
+      }
+
+      // Unordered list
+      if (/^[-*]\s+/.test(trimmed)) {
+        let items = "";
+        while (j < lines.length && /^\s*[-*]\s+/.test(lines[j])) {
+          items += `<li>${renderInlineMd(escapeHtml(lines[j].replace(/^\s*[-*]\s+/, "")))}</li>`;
+          j++;
+        }
+        out += `<ul>${items}</ul>`;
+        continue;
+      }
+
+      // Ordered list
+      if (/^\d+\.\s+/.test(trimmed)) {
+        let items = "";
+        while (j < lines.length && /^\s*\d+\.\s+/.test(lines[j])) {
+          items += `<li>${renderInlineMd(escapeHtml(lines[j].replace(/^\s*\d+\.\s+/, "")))}</li>`;
+          j++;
+        }
+        out += `<ol>${items}</ol>`;
+        continue;
+      }
+
+      // Paragraph
+      const pLines = [];
+      while (j < lines.length && lines[j].trim() && !/^(#{1,3}\s+|[-*]\s+|\d+\.\s+)/.test(lines[j].trim())) {
+        if (lines[j].includes("|") && j + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?/.test(lines[j + 1])) break;
+        pLines.push(renderInlineMd(escapeHtml(lines[j])));
+        j++;
+      }
+      out += `<p>${pLines.join("<br>")}</p>`;
+    }
+
+    if (i + 2 < parts.length) {
+      out += `<pre><code>${escapeHtml(parts[i + 2])}</code></pre>`;
+    }
+  }
+  return out;
 }
 
 function setUrl(u) {
@@ -823,10 +978,12 @@ async function startStream(payload, displayPrompt) {
           renderApprovalCard(appSlot, ev, logAct);
           scroll.scrollTop = scroll.scrollHeight;
         } else if (ev.type === "done") {
-          ansEl.textContent = ev.final_answer;
-          const summary = `${ev.steps} steps · ${ev.latency_s}s · ${ev.avg_tok_per_s} tok/s · ${ev.tool_call_count} tool calls`;
+          ansEl.classList.add("md");
+          ansEl.innerHTML = renderMarkdown(ev.final_answer);
+          const tag = ev.cancelled ? "cancelled · " : "";
+          const summary = `${tag}${ev.steps} steps · ${ev.latency_s}s · ${ev.avg_tok_per_s} tok/s · ${ev.tool_call_count} tool calls`;
           metaEl.textContent = summary;
-          setStatus("Idle — ready", false, summary);
+          setStatus(ev.cancelled ? "Cancelled — ready" : "Idle — ready", false, summary);
           if (ev.state) renderState(ev.state);
         } else if (ev.type === "error") {
           logAct("ERROR: " + ev.message, "act-err");
