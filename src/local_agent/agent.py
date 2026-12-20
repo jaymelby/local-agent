@@ -307,6 +307,7 @@ class LocalAgent:
                         "latency_s": turn.latency_s,
                         "gen_tok_per_s": turn.gen_tok_per_s,
                         "tool_call_count": len(turn.tool_calls),
+                        "thinking": turn.thinking,
                     }
                 )
 

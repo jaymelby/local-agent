@@ -356,6 +356,57 @@
   .act-prog { color: var(--yellow); }
   .act-muted { color: var(--muted); }
 
+  /* Auto-collapsing thought process bubble (only shown when reasoning tokens arrive) */
+  details.thought-wrap {
+    display: none;
+    background: rgba(163,113,247,0.06);
+    border: 1px solid rgba(163,113,247,0.32);
+    border-radius: 8px;
+    margin-bottom: 10px;
+    overflow: hidden;
+  }
+  details.thought-wrap.has-thoughts { display: block; }
+  details.thought-wrap > summary {
+    padding: 6px 10px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: #c9a7ff;
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  details.thought-wrap > summary::-webkit-details-marker { display: none; }
+  details.thought-wrap > summary::before { content: "▸ "; color: #a371f7; margin-right: 4px; }
+  details.thought-wrap[open] > summary::before { content: "▾ "; }
+  details.thought-wrap[open] > summary { border-bottom: 1px solid rgba(163,113,247,0.25); }
+  .thought-body {
+    padding: 8px 12px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: #b7c2d0;
+    max-height: 240px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .thought-step-hd {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #a371f7;
+    margin-bottom: 2px;
+  }
+  .thought-step-text {
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-style: italic;
+  }
+
   .answer-body { white-space: pre-wrap; word-break: break-word; }
   .answer-body.md { white-space: normal; }
   .answer-body.md h1, .answer-body.md h2, .answer-body.md h3 { margin: 10px 0 6px 0; line-height: 1.3; color: var(--text); }
@@ -1484,6 +1535,10 @@ async function startStream(payload, displayPrompt) {
       <summary class="act-summary">Activity log (live)</summary>
       <div class="activity"></div>
     </details>
+    <details class="thought-wrap">
+      <summary class="thought-summary">Thought process (live)</summary>
+      <div class="thought-body"></div>
+    </details>
     <div class="approval-slot"></div>
     <div class="answer-body"></div>
   `;
@@ -1493,10 +1548,45 @@ async function startStream(payload, displayPrompt) {
   const actWrap = botEl.querySelector(".activity-wrap");
   const actSum = botEl.querySelector(".act-summary");
   const actEl = botEl.querySelector(".activity");
+  const thoughtWrap = botEl.querySelector(".thought-wrap");
+  const thoughtSum = botEl.querySelector(".thought-summary");
+  const thoughtBody = botEl.querySelector(".thought-body");
   const appSlot = botEl.querySelector(".approval-slot");
   const ansEl = botEl.querySelector(".answer-body");
   const metaEl = botEl.querySelector(".bot-meta");
   let liveProgLine = null;
+  let totalThoughtChars = 0;
+  let thoughtStepCount = 0;
+  let currentThoughtStep = null;
+  let currentThoughtTextEl = null;
+  let stepStreamedThinking = false;
+
+  function appendThought(stepNum, chunk) {
+    if (!chunk) return;
+    if (!thoughtWrap.classList.contains("has-thoughts")) {
+      thoughtWrap.classList.add("has-thoughts");
+      thoughtWrap.open = true;
+    }
+    if (currentThoughtStep !== stepNum || !currentThoughtTextEl) {
+      currentThoughtStep = stepNum;
+      thoughtStepCount++;
+      const block = document.createElement("div");
+      block.className = "thought-step";
+      const hd = document.createElement("div");
+      hd.className = "thought-step-hd";
+      hd.textContent = `Step ${stepNum}`;
+      const txt = document.createElement("div");
+      txt.className = "thought-step-text";
+      block.appendChild(hd);
+      block.appendChild(txt);
+      thoughtBody.appendChild(block);
+      currentThoughtTextEl = txt;
+    }
+    currentThoughtTextEl.textContent += chunk;
+    totalThoughtChars += chunk.length;
+    thoughtSum.textContent = `Thought process (live · Step ${stepNum} · ${totalThoughtChars.toLocaleString()} chars)`;
+    thoughtBody.scrollTop = thoughtBody.scrollHeight;
+  }
 
   function logAct(text, cls = "act-muted") {
     liveProgLine = null;
@@ -1555,11 +1645,14 @@ async function startStream(payload, displayPrompt) {
           streamedContent = "";
           thinkingTokens = 0;
           contentTokens = 0;
+          stepStreamedThinking = false;
           setStatus(`Step ${ev.step}: waiting for ${ev.model}...`, true);
           logAct(`• Step ${ev.step}: querying ${ev.model}...`, "act-info");
         } else if (ev.type === "token") {
           if (ev.kind === "thinking") {
             thinkingTokens++;
+            stepStreamedThinking = true;
+            appendThought(ev.step, ev.text);
             if (thinkingTokens % 8 === 1) {
               setStatus(`Step ${ev.step}: thinking (${thinkingTokens} chunks)...`, true);
             }
@@ -1575,6 +1668,9 @@ async function startStream(payload, displayPrompt) {
             }
           }
         } else if (ev.type === "llm_done") {
+          if (ev.thinking && !stepStreamedThinking) {
+            appendThought(ev.step, ev.thinking);
+          }
           logAct(`  ↳ LLM replied in ${ev.latency_s}s (${ev.gen_tok_per_s} tok/s, ${ev.tool_call_count} tool call${ev.tool_call_count === 1 ? "" : "s"})`, "act-muted");
         } else if (ev.type === "tool_start") {
           setStatus(`Step ${ev.step}: running ${ev.tool}...`, true);
@@ -1597,6 +1693,10 @@ async function startStream(payload, displayPrompt) {
           metaEl.textContent = summary;
           actSum.textContent = `Activity log · ${ev.steps} steps · ${ev.tool_call_count} tools · ${ev.latency_s}s`;
           actWrap.open = false;
+          if (thoughtWrap.classList.contains("has-thoughts")) {
+            thoughtSum.textContent = `Thought process · ${thoughtStepCount} step${thoughtStepCount === 1 ? "" : "s"} · ${totalThoughtChars.toLocaleString()} chars`;
+            thoughtWrap.open = false;
+          }
           setStatus(ev.cancelled ? "Cancelled — ready" : "Idle — ready", false, summary);
           if (ev.state) renderState(ev.state);
         } else if (ev.type === "error") {

@@ -936,9 +936,18 @@ def test_ux_progress_callbacks_health_payload_and_ui_markup(tmp_path: Path) -> N
     assert payload["health"]["browser_enabled"] is False
     assert "embedding_model" in payload
 
-    # Verify UI markup has all 6 UX upgrades and zero native blocking dialogs
+    # Verify UI markup has all 6 UX upgrades + collapsible thought process bubble and zero native dialogs
     html = client.get("/").text
-    for marker in ("healthStrip", "activity-wrap", "undoModal", "dialogModal", "toastStack", "side-group"):
+    for marker in (
+        "healthStrip",
+        "activity-wrap",
+        "thought-wrap",
+        "thought-body",
+        "undoModal",
+        "dialogModal",
+        "toastStack",
+        "side-group",
+    ):
         assert marker in html
     assert "window.prompt(" not in html
     assert "window.confirm(" not in html
