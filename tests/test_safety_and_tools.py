@@ -243,3 +243,137 @@ def test_multiturn_memory_clear_and_thinking_toggle(tmp_path: Path) -> None:
     agent.run("Fresh turn", keep_history=True)
     assert seen_message_counts[-1] == 2
     assert seen_thinking_flags[-1] == False
+
+
+def test_read_document_pdf_docx_xlsx_pptx_and_write_undo(tmp_path: Path) -> None:
+    import zipfile
+    import docx
+    import openpyxl
+    from pypdf import PdfWriter
+    from local_agent.history import HistoryStore
+
+    sandbox = tmp_path / "sandbox"
+    sandbox.mkdir()
+
+    # Create a real DOCX with paragraph + table
+    doc = docx.Document()
+    doc.add_paragraph("Acme Contract Summary 2026")
+    tbl = doc.add_table(rows=2, cols=2)
+    tbl.cell(0, 0).text = "Item"
+    tbl.cell(0, 1).text = "Cost"
+    tbl.cell(1, 0).text = "Support"
+    tbl.cell(1, 1).text = "$250.00"
+    doc.save(str(sandbox / "contract.docx"))
+
+    # Create a real XLSX
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Budget"
+    ws.append(["Category", "Amount"])
+    ws.append(["Cloud", 120.0])
+    wb.save(str(sandbox / "budget.xlsx"))
+
+    # Create a minimal valid PPTX zip
+    with zipfile.ZipFile(sandbox / "deck.pptx", "w") as zf:
+        zf.writestr(
+            "ppt/slides/slide1.xml",
+            '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            "<a:t>Quarterly Local AI Roadmap</a:t></p:sld>",
+        )
+
+    # Create a valid 1-page blank PDF (verifies pypdf reader path)
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    with (sandbox / "sample.pdf").open("wb") as f:
+        writer.write(f)
+
+    guard = PathGuard([sandbox])
+    tools = FilesystemTools(guard, dry_run=False)
+
+    r_docx = tools.read_document({"path": "contract.docx"})
+    assert r_docx["format"] == "docx"
+    assert "Acme Contract Summary 2026" in r_docx["content"]
+    assert "$250.00" in r_docx["content"]
+
+    r_xlsx = tools.read_document({"path": "budget.xlsx"})
+    assert r_xlsx["format"] == "xlsx"
+    assert "Cloud | 120" in r_xlsx["content"]
+
+    r_pptx = tools.read_document({"path": "deck.pptx"})
+    assert r_pptx["format"] == "pptx"
+    assert "Quarterly Local AI Roadmap" in r_pptx["content"]
+
+    r_pdf = tools.read_document({"path": "sample.pdf"})
+    assert r_pdf["format"] == "pdf"
+    assert r_pdf["total_pages"] == 1
+
+    # Guarded write_text_file: create new, block overwrite unless explicit, undo removes newly created file
+    w = tools.write_text_file({"path": "notes/summary.md", "content": "# Summary\nHello"})
+    assert w["status"] == "written"
+    assert (sandbox / "notes" / "summary.md").read_text(encoding="utf-8") == "# Summary\nHello"
+
+    with pytest.raises(FileExistsError):
+        tools.write_text_file({"path": "notes/summary.md", "content": "new"})
+
+    with pytest.raises(SafetyError):
+        tools.write_text_file({"path": "desktop.ini", "content": "nope"})
+
+    store = HistoryStore(tmp_path / "hist.json")
+    store.record_run("write test", [sandbox], tools.executed_ops)
+    undo_res = store.undo_last(dry_run=False)
+    assert undo_res["ok"] is True
+    assert not (sandbox / "notes" / "summary.md").exists()
+
+
+def test_clipboard_roundtrip_and_open_path_guard(tmp_path: Path) -> None:
+    sandbox = tmp_path / "sandbox"
+    sandbox.mkdir()
+    (sandbox / "readme.txt").write_text("hi", encoding="utf-8")
+    (sandbox / "installer.exe").write_bytes(b"MZ")
+
+    guard = PathGuard([sandbox])
+    win = WindowsInspectTools(guard, dry_run=True)
+
+    # open_path blocks direct execution of .exe, allows reveal_in_explorer and normal files in dry-run
+    with pytest.raises(SafetyError):
+        win.open_path({"path": "installer.exe"})
+
+    rev = win.open_path({"path": "installer.exe", "reveal_in_explorer": True})
+    assert rev["status"] == "dry_run"
+    assert rev["reveal_in_explorer"] is True
+
+    ok_open = win.open_path({"path": "readme.txt"})
+    assert ok_open["status"] == "dry_run"
+
+    with pytest.raises(SafetyError):
+        win.open_path({"path": "C:\\Windows\\notepad.exe"})
+
+    # Clipboard live round-trip (preserves and restores user's existing clipboard text)
+    live_win = WindowsInspectTools(guard, dry_run=False)
+    original = live_win.read_clipboard({})
+    try:
+        marker = "local-agent-clipboard-test-ok"
+        w = live_win.write_clipboard({"text": marker})
+        assert w["status"] == "copied_to_clipboard"
+        r = live_win.read_clipboard({})
+        assert r["has_text"] is True
+        assert r["content"] == marker
+    finally:
+        if original.get("has_text"):
+            live_win.write_clipboard({"text": original["content"]})
+
+
+def test_recipes_discovery_and_loading(tmp_path: Path) -> None:
+    from local_agent.recipes import list_recipes, load_recipe
+
+    recs = list_recipes()
+    names = {r.name for r in recs}
+    assert {"clean-downloads", "receipt-rollup", "clipboard-to-note"}.issubset(names)
+
+    rec = load_recipe("receipt-rollup", extra_instructions="Focus on Q2.")
+    assert "expenses_summary.csv" in rec.prompt
+    assert "Focus on Q2." in rec.prompt
+
+    with pytest.raises(FileNotFoundError):
+        load_recipe("does-not-exist")

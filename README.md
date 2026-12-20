@@ -32,11 +32,19 @@ uv run local-agent --undo
 ```
 
 **Interactive REPL commands:**
+- `/recipes` — list saved Markdown playbooks in `./recipes`
+- `/run <name> [notes]` — run a saved recipe (e.g. `/run clean-downloads`, `/run receipt-rollup`, `/run clipboard-to-note`)
 - `/think` — toggle reasoning on/off (`reasoning_effort="none"` vs `"medium"`)
 - `/think <prompt>` — run a single prompt with reasoning ON, then restore your previous mode
 - `/clear` — clear multi-turn conversation memory
 - `/undo` — preview and revert the last executed file run
 - `/help` / `exit`
+
+**Run a recipe directly from CLI:**
+```powershell
+uv run local-agent --list-recipes
+uv run local-agent --model ornith-1.5-9b --no-think --recipe receipt-rollup --root "$env:USERPROFILE\Downloads\Finance_CSV"
+```
 
 ### 3. Expand to real folders when ready
 Pass one or more `--root` flags (keep `--dry-run` on first, or omit `--yes` so proposed actions are presented in a single batch approval table):
@@ -85,8 +93,9 @@ uv run local-agent `
 - **OS metadata protection:** `desktop.ini`, `Thumbs.db`, `.DS_Store`, and `NTUSER.DAT` are hidden from directory listings and blocked from being moved or trashed.
 - **Batch approval table + reversible `--undo`:** Multi-file tool batches are displayed in one summary table (`y` = approve all / `n` = cancel / `s` = step-by-step), and every executed move/folder creation is logged to `.local_agent_history.json` so you can revert a run with `uv run local-agent --undo`.
 - **Recycle Bin only:** `trash_file` uses `send2trash` (OS Recycle Bin) — there is no permanent delete tool, and allowed root folders can never be moved or trashed.
-- **No silent overwrites:** `move_or_rename` refuses to overwrite existing destination files.
-- **Read-only Windows inspection:** `list_open_windows` and `inspect_window_ui` inspect visible windows and Windows UI Automation trees without sending synthetic clicks or keystrokes.
+- **No silent overwrites:** `move_or_rename` and `write_text_file` refuse to overwrite existing files by default; newly created files from `write_text_file` are tracked for `--undo`.
+- **Offline document intelligence:** `read_document` extracts text and tables locally from `.pdf`, `.docx`, `.xlsx`, and `.pptx` files without uploading anything to the cloud.
+- **Safe Windows desktop & clipboard bridge:** `list_open_windows`, `inspect_window_ui`, and `read_clipboard` are read-only; `write_clipboard` and `open_path` require approval, and `open_path` blocks direct execution of `.exe`/`.msi`/script files (allowing safe Explorer reveal instead).
 
 ---
 

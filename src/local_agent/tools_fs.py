@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 from send2trash import send2trash
 
+from .docs import extract_document_text
 from .safety import PathGuard, SafetyError
 
 
@@ -110,7 +111,7 @@ class FilesystemTools:
             ),
             ToolSpec(
                 name="read_text_file",
-                description="Read UTF-8 text contents of a file inside the allowed directories (truncated to safe limit).",
+                description="Read UTF-8 text contents of a plain text/markdown/CSV/code file inside the allowed directories.",
                 parameters={
                     "type": "object",
                     "properties": {
@@ -123,6 +124,56 @@ class FilesystemTools:
                 },
                 mutating=False,
                 handler=self.read_text_file,
+            ),
+            ToolSpec(
+                name="read_document",
+                description=(
+                    "Extract readable text and tables from PDF (.pdf), Word (.docx), Excel (.xlsx), "
+                    "PowerPoint (.pptx), or text files inside the allowed directories."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Relative or allowed path to the document file.",
+                        },
+                        "max_pages": {
+                            "type": "integer",
+                            "description": "Max PDF pages or PPTX slides to read (default 10).",
+                        },
+                    },
+                    "required": ["path"],
+                },
+                mutating=False,
+                handler=self.read_document,
+            ),
+            ToolSpec(
+                name="write_text_file",
+                description=(
+                    "Write UTF-8 text (e.g., Markdown note, CSV summary, JSON report) to a file inside "
+                    "the allowed directories. Refuses to overwrite existing files unless overwrite=true."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "Relative path for the output file (e.g. 'notes/summary.md').",
+                        },
+                        "content": {
+                            "type": "string",
+                            "description": "Full text content to write.",
+                        },
+                        "overwrite": {
+                            "type": "boolean",
+                            "description": "Set true only if explicitly updating an existing file (default false).",
+                        },
+                    },
+                    "required": ["path", "content"],
+                },
+                mutating=True,
+                handler=self.write_text_file,
             ),
             ToolSpec(
                 name="find_duplicates",
@@ -255,6 +306,57 @@ class FilesystemTools:
             "truncated": truncated,
             "content": text,
         }
+
+    def read_document(self, args: dict[str, Any]) -> dict[str, Any]:
+        target = self.guard.resolve_path(args["path"], must_exist=True)
+        if target.is_dir():
+            raise IsADirectoryError(f"Cannot read directory as document: '{args['path']}'")
+        max_pages = max(1, min(int(args.get("max_pages", 10)), 50))
+        extracted = extract_document_text(
+            target,
+            max_chars=min(self.max_read_bytes, 10_000),
+            max_pages=max_pages,
+        )
+        return {
+            "path": self.guard.to_display_path(target),
+            **extracted,
+        }
+
+    def write_text_file(self, args: dict[str, Any]) -> dict[str, Any]:
+        target = self.guard.resolve_path(args["path"], must_exist=False)
+        if self.guard.is_root_itself(target):
+            raise SafetyError("Refusing to write to an allowed root directory itself.")
+        if self.guard.is_protected_os_file(target):
+            raise SafetyError(f"Refusing to write protected OS metadata filename: '{target.name}'.")
+        overwrite = bool(args.get("overwrite", False))
+        existed_before = target.exists()
+        if existed_before and target.is_dir():
+            raise IsADirectoryError(f"Cannot write file over existing directory: '{args['path']}'")
+        if existed_before and not overwrite:
+            raise FileExistsError(
+                f"File already exists: '{self.guard.to_display_path(target)}'. Pass overwrite=true to replace."
+            )
+        content = str(args.get("content", ""))
+        action = {
+            "action": "write_text_file",
+            "path": self.guard.to_display_path(target),
+            "chars": len(content),
+            "overwrite": existed_before,
+        }
+        if self.dry_run:
+            self.planned_actions.append(action)
+            return {"status": "dry_run", **action}
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        self.executed_ops.append(
+            {
+                "action": "write_text_file",
+                "path": str(target),
+                "existed_before": existed_before,
+            }
+        )
+        return {"status": "written", **action}
 
     def find_duplicates(self, args: dict[str, Any]) -> dict[str, Any]:
         target = self.guard.resolve_path(args.get("path", "."), must_exist=True)

@@ -68,7 +68,7 @@ class LocalAgent:
             max_read_bytes=config.max_read_bytes,
             max_list_entries=config.max_list_entries,
         )
-        self.win_tools = WindowsInspectTools()
+        self.win_tools = WindowsInspectTools(self.guard, dry_run=config.dry_run)
         self.approval_callback = approval_callback
         self.batch_approval_callback = batch_approval_callback
         self.history = HistoryStore(config.history_file) if config.history_file else None

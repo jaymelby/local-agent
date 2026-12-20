@@ -14,6 +14,7 @@ from .agent import LocalAgent
 from .config import AgentConfig
 from .fixtures import seed_sandbox
 from .history import HistoryStore
+from .recipes import list_recipes, load_recipe
 
 console = Console()
 
@@ -25,6 +26,16 @@ def _format_action_cols(tool_name: str, args: dict[str, Any]) -> tuple[str, str]
         return str(args.get("path", "")), "(new folder)"
     if tool_name == "trash_file":
         return str(args.get("path", "")), "(Recycle Bin)"
+    if tool_name == "write_text_file":
+        chars = len(str(args.get("content", "")))
+        mode = "overwrite" if args.get("overwrite") else "new file"
+        return str(args.get("path", "")), f"({mode}, {chars} chars)"
+    if tool_name == "write_clipboard":
+        chars = len(str(args.get("text", "")))
+        return "(Windows clipboard)", f"copy {chars} chars"
+    if tool_name == "open_path":
+        how = "reveal in Explorer" if args.get("reveal_in_explorer") else "open in default app"
+        return str(args.get("path", "")), f"({how})"
     return json.dumps(args), ""
 
 
@@ -161,7 +172,37 @@ def main() -> None:
         default=".local_agent_history.json",
         help="Path to the reversible undo history JSON file.",
     )
+    parser.add_argument(
+        "--recipe",
+        default=None,
+        help="Run a saved playbook from ./recipes/<name>.md (e.g. clean-downloads, receipt-rollup).",
+    )
+    parser.add_argument(
+        "--list-recipes",
+        action="store_true",
+        help="List available saved recipes in ./recipes and exit.",
+    )
+    parser.add_argument(
+        "--recipes-dir",
+        default=None,
+        help="Optional custom directory for Markdown recipe playbooks.",
+    )
     args = parser.parse_args()
+
+    recipes_dir = Path(args.recipes_dir).expanduser().resolve() if args.recipes_dir else None
+    if args.list_recipes:
+        recs = list_recipes(recipes_dir)
+        if not recs:
+            console.print("[yellow]No recipes found.[/yellow]")
+            return
+        table = Table(title="Available Recipes", border_style="cyan")
+        table.add_column("Name", style="bold")
+        table.add_column("Title")
+        table.add_column("File", style="dim")
+        for r in recs:
+            table.add_row(r.name, r.title, str(r.path.name))
+        console.print(table)
+        return
 
     history_path = Path(args.history_file).expanduser().resolve()
     if args.undo:
@@ -221,6 +262,12 @@ def main() -> None:
             )
         )
 
+    if args.recipe:
+        rec = load_recipe(args.recipe, recipes_dir=recipes_dir, extra_instructions=args.prompt or "")
+        console.print(f"[cyan]Running recipe:[/cyan] [bold]{rec.name}[/bold] ({rec.title})")
+        run_once(rec.prompt, keep_history=False)
+        return
+
     if args.prompt:
         run_once(args.prompt, keep_history=False)
         return
@@ -236,8 +283,8 @@ def main() -> None:
         Panel(
             f"Allowed roots: {', '.join(str(r) for r in cfg.allowed_roots)}\n"
             f"Server: {cfg.base_url}  |  Model: {cfg.model}  |  Mode: {_mode_label()}  |  Dry-run: {cfg.dry_run}\n"
-            "Multi-turn memory is ON. Commands: [bold]/think[/bold] [on|off], [bold]/clear[/bold], "
-            "[bold]/undo[/bold], [bold]/help[/bold], [bold]exit[/bold]",
+            "Multi-turn memory is ON. Commands: [bold]/recipes[/bold], [bold]/run <name>[/bold], "
+            "[bold]/think[/bold] [on|off], [bold]/clear[/bold], [bold]/undo[/bold], [bold]/help[/bold], [bold]exit[/bold]",
             title="[bold cyan]local-agent[/bold cyan]",
         )
     )
@@ -253,6 +300,8 @@ def main() -> None:
             break
         if lower == "/help":
             console.print(
+                "  [bold]/recipes[/bold]          List saved recipe playbooks in ./recipes\n"
+                "  [bold]/run <name> [msg][/bold] Run a saved recipe (with optional extra notes)\n"
                 "  [bold]/think[/bold]            Toggle thinking mode on/off\n"
                 "  [bold]/think on|off[/bold]     Explicitly enable or disable thinking mode\n"
                 "  [bold]/think <prompt>[/bold]   Run a single prompt with thinking ON, then restore previous mode\n"
@@ -260,6 +309,29 @@ def main() -> None:
                 "  [bold]/undo[/bold]             Preview and revert the last executed file run\n"
                 "  [bold]exit[/bold]              Quit interactive session"
             )
+            continue
+        if lower == "/recipes":
+            recs = list_recipes(recipes_dir)
+            if not recs:
+                console.print("[yellow]No recipes found.[/yellow]")
+            else:
+                for r in recs:
+                    console.print(f"  [bold cyan]{r.name}[/bold cyan] — {r.title}")
+            continue
+        if lower.startswith("/run "):
+            parts = line[5:].strip().split(None, 1)
+            if not parts:
+                console.print("[yellow]Usage: /run <recipe-name> [optional extra instructions][/yellow]")
+                continue
+            rname = parts[0]
+            extra = parts[1] if len(parts) > 1 else ""
+            try:
+                rec = load_recipe(rname, recipes_dir=recipes_dir, extra_instructions=extra)
+            except FileNotFoundError as exc:
+                console.print(f"[red]{exc}[/red]")
+                continue
+            console.print(f"[cyan]Running recipe:[/cyan] [bold]{rec.name}[/bold] ({rec.title})")
+            run_once(rec.prompt, keep_history=True)
             continue
         if lower == "/clear":
             agent.reset_conversation()

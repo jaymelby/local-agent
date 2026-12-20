@@ -120,6 +120,27 @@ class HistoryStore:
                         "status": "dry_run" if dry_run else "removed",
                     }
                 )
+            elif action == "write_text_file":
+                target_file = Path(op["path"])
+                existed_before = bool(op.get("existed_before", False))
+                if existed_before:
+                    warnings.append(
+                        f"Overwritten file cannot be auto-reverted by undo: {target_file}"
+                    )
+                    continue
+                if not target_file.exists():
+                    continue
+                if not dry_run:
+                    from send2trash import send2trash
+
+                    send2trash(str(target_file))
+                reverted.append(
+                    {
+                        "action": "trash_created_file",
+                        "path": str(target_file),
+                        "status": "dry_run" if dry_run else "sent_to_recycle_bin",
+                    }
+                )
             elif action == "trash_file":
                 warnings.append(
                     f"File was sent to Windows Recycle Bin (restore manually if needed): {op.get('path')}"

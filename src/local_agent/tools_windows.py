@@ -3,10 +3,110 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes as wintypes
 import json
+import os
 import subprocess
+from pathlib import Path
 from typing import Any
 
+from .safety import PathGuard, SafetyError
 from .tools_fs import ToolSpec
+
+_CF_UNICODETEXT = 13
+_GMEM_MOVEABLE = 0x0002
+_BLOCKED_OPEN_EXEC_SUFFIXES: frozenset[str] = frozenset(
+    {".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse", ".wsf", ".scr", ".com", ".pif", ".reg"}
+)
+
+
+def _win32_clipboard_read(max_chars: int = 12_000) -> dict[str, Any]:
+    """Read Unicode text from the Windows clipboard via Win32 API (64-bit safe)."""
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = wintypes.BOOL
+    user32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
+    user32.IsClipboardFormatAvailable.restype = wintypes.BOOL
+    user32.GetClipboardData.argtypes = [wintypes.UINT]
+    user32.GetClipboardData.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalUnlock.restype = wintypes.BOOL
+
+    if not user32.OpenClipboard(None):
+        raise RuntimeError("Could not open Windows clipboard (may be locked by another app).")
+    try:
+        if not user32.IsClipboardFormatAvailable(_CF_UNICODETEXT):
+            return {"has_text": False, "chars": 0, "truncated": False, "content": ""}
+        handle = user32.GetClipboardData(_CF_UNICODETEXT)
+        if not handle:
+            return {"has_text": False, "chars": 0, "truncated": False, "content": ""}
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            return {"has_text": False, "chars": 0, "truncated": False, "content": ""}
+        try:
+            text = ctypes.wstring_at(ptr)
+        finally:
+            kernel32.GlobalUnlock(handle)
+        return {
+            "has_text": True,
+            "chars": len(text),
+            "truncated": len(text) > max_chars,
+            "content": text[:max_chars],
+        }
+    finally:
+        user32.CloseClipboard()
+
+
+def _win32_clipboard_write(text: str) -> None:
+    """Write Unicode text to the Windows clipboard via Win32 API (64-bit safe)."""
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.EmptyClipboard.argtypes = []
+    user32.EmptyClipboard.restype = wintypes.BOOL
+    user32.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
+    user32.SetClipboardData.restype = ctypes.c_void_p
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = wintypes.BOOL
+    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalAlloc.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalUnlock.restype = wintypes.BOOL
+    kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalFree.restype = ctypes.c_void_p
+
+    encoded = (text + "\x00").encode("utf-16-le")
+    hmem = kernel32.GlobalAlloc(_GMEM_MOVEABLE, len(encoded))
+    if not hmem:
+        raise MemoryError("GlobalAlloc failed for clipboard write.")
+
+    ptr = kernel32.GlobalLock(hmem)
+    if not ptr:
+        kernel32.GlobalFree(hmem)
+        raise MemoryError("GlobalLock failed for clipboard write.")
+    try:
+        ctypes.memmove(ptr, encoded, len(encoded))
+    finally:
+        kernel32.GlobalUnlock(hmem)
+
+    if not user32.OpenClipboard(None):
+        kernel32.GlobalFree(hmem)
+        raise RuntimeError("Could not open Windows clipboard for writing.")
+    try:
+        user32.EmptyClipboard()
+        if not user32.SetClipboardData(_CF_UNICODETEXT, hmem):
+            kernel32.GlobalFree(hmem)
+            raise RuntimeError("SetClipboardData failed.")
+    finally:
+        user32.CloseClipboard()
 
 
 def _enum_visible_windows(max_windows: int = 40) -> list[dict[str, Any]]:
@@ -127,10 +227,14 @@ while ($queue.Count -gt 0 -and $items.Count -lt {int(max_controls)}) {{
 
 
 class WindowsInspectTools:
-    """Safe, read-only Windows desktop inspection tools (no synthetic clicks/keystrokes)."""
+    """Safe Windows desktop inspection, clipboard bridge, and sandbox-scoped Explorer/file opener."""
+
+    def __init__(self, guard: PathGuard | None = None, *, dry_run: bool = False) -> None:
+        self.guard = guard
+        self.dry_run = dry_run
 
     def specs(self) -> list[ToolSpec]:
-        return [
+        tools = [
             ToolSpec(
                 name="list_open_windows",
                 description=(
@@ -169,7 +273,61 @@ class WindowsInspectTools:
                 mutating=False,
                 handler=self.inspect_window_ui,
             ),
+            ToolSpec(
+                name="read_clipboard",
+                description="Read plain text currently on the Windows clipboard. Read-only.",
+                parameters={
+                    "type": "object",
+                    "properties": {},
+                    "required": [],
+                },
+                mutating=False,
+                handler=self.read_clipboard,
+            ),
+            ToolSpec(
+                name="write_clipboard",
+                description="Copy plain text or cleaned Markdown to the Windows clipboard (requires approval).",
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "text": {
+                            "type": "string",
+                            "description": "The text to place on the Windows clipboard.",
+                        },
+                    },
+                    "required": ["text"],
+                },
+                mutating=True,
+                handler=self.write_clipboard,
+            ),
         ]
+        if self.guard is not None:
+            tools.append(
+                ToolSpec(
+                    name="open_path",
+                    description=(
+                        "Open a non-executable file in its default Windows app, or reveal a file/folder "
+                        "in Windows File Explorer. Strictly limited to allowed directories."
+                    ),
+                    parameters={
+                        "type": "object",
+                        "properties": {
+                            "path": {
+                                "type": "string",
+                                "description": "Relative or allowed path to open or reveal.",
+                            },
+                            "reveal_in_explorer": {
+                                "type": "boolean",
+                                "description": "If true, highlight the item in File Explorer without launching it.",
+                            },
+                        },
+                        "required": ["path"],
+                    },
+                    mutating=True,
+                    handler=self.open_path,
+                )
+            )
+        return tools
 
     def list_open_windows(self, args: dict[str, Any]) -> dict[str, Any]:
         flt = (args.get("filter") or "").strip().lower()
@@ -187,3 +345,36 @@ class WindowsInspectTools:
         if not query:
             raise ValueError("title_contains is required.")
         return _inspect_window_uia(query)
+
+    def read_clipboard(self, args: dict[str, Any]) -> dict[str, Any]:
+        return _win32_clipboard_read()
+
+    def write_clipboard(self, args: dict[str, Any]) -> dict[str, Any]:
+        text = str(args.get("text", ""))
+        if self.dry_run:
+            return {"status": "dry_run", "action": "write_clipboard", "chars": len(text)}
+        _win32_clipboard_write(text)
+        return {"status": "copied_to_clipboard", "chars": len(text)}
+
+    def open_path(self, args: dict[str, Any]) -> dict[str, Any]:
+        if self.guard is None:
+            raise SafetyError("PathGuard is required to use open_path.")
+        target = self.guard.resolve_path(args["path"], must_exist=True)
+        reveal = bool(args.get("reveal_in_explorer", False))
+        if not reveal and target.is_file() and target.suffix.lower() in _BLOCKED_OPEN_EXEC_SUFFIXES:
+            raise SafetyError(
+                f"Refusing to execute '{target.name}'. Pass reveal_in_explorer=true to highlight it in Explorer instead."
+            )
+        display = self.guard.to_display_path(target)
+        if self.dry_run:
+            return {
+                "status": "dry_run",
+                "action": "open_path",
+                "path": display,
+                "reveal_in_explorer": reveal,
+            }
+        if reveal:
+            subprocess.Popen(["explorer.exe", f"/select,{target}"])
+            return {"status": "revealed_in_explorer", "path": display}
+        os.startfile(str(target))  # type: ignore[attr-defined]
+        return {"status": "opened", "path": display}
