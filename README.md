@@ -16,7 +16,7 @@ lms load ornith-1.5-9b --gpu max -c 32768 --identifier ornith-1.5-9b -y
 
 ### 2. Run in your Browser (Localhost Web UI — Recommended)
 
-Launch the loopback-only (`127.0.0.1`) web UI with live streaming progress, elapsed timer, recipe buttons, model selector, and inline batch-approval checkboxes:
+Launch the loopback-only (`127.0.0.1`) web UI with live streaming progress, elapsed timer, native Windows folder picker (`Browse…`), in-browser Recipe Editor (`+ New` / edit `✎`), inline batch-approval checkboxes, and a **Stop Server & Close Page** button:
 
 ```powershell
 # Launch and open http://127.0.0.1:8765 automatically
@@ -24,6 +24,9 @@ uv run --no-sync local-agent --web --root "$env:USERPROFILE\Downloads"
 
 # Or run the module directly (avoids OneDrive .venv lock warnings)
 .\.venv\Scripts\python.exe -m local_agent.web --port 8765 --root "$env:USERPROFILE\Downloads"
+
+# Optional: Install a Windows Start Menu shortcut ("Local Agent")
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_shortcut.ps1
 ```
 
 ### 3. Or Run in PowerShell CLI (with Live Progress Spinner)

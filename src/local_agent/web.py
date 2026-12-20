@@ -3,13 +3,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import queue
 import secrets
+import subprocess
 import threading
 import webbrowser
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 import uvicorn
@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from .agent import LocalAgent
 from .config import AgentConfig
 from .history import HistoryStore
-from .recipes import list_recipes, load_recipe
+from .recipes import delete_recipe, list_recipes, load_recipe, save_recipe
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -46,18 +46,73 @@ class UndoRequest(BaseModel):
     dry_run: bool = False
 
 
+class RecipeSaveRequest(BaseModel):
+    name: str
+    title: str
+    prompt: str
+
+
+class FolderPickRequest(BaseModel):
+    initial_dir: str | None = None
+
+
 class _PendingApproval:
     def __init__(self, count: int) -> None:
         self.event = threading.Event()
         self.decisions: list[bool] = [False] * count
 
 
+def _pick_folder_windows(initial_dir: str | None = None) -> str | None:
+    """Open the native Windows folder selection dialog via STA PowerShell."""
+    init_path = ""
+    if initial_dir:
+        p = Path(initial_dir).expanduser()
+        if p.is_dir():
+            init_path = str(p.resolve()).replace("'", "''")
+    ps_script = f"""
+Add-Type -AssemblyName System.Windows.Forms
+$owner = New-Object System.Windows.Forms.Form
+$owner.TopMost = $true
+$dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+$dlg.Description = 'Select Allowed Folder for local-agent'
+$dlg.UseDescriptionForTitle = $true
+$dlg.ShowNewFolderButton = $true
+if ('{init_path}' -and (Test-Path '{init_path}')) {{
+    $dlg.SelectedPath = '{init_path}'
+}}
+$res = $dlg.ShowDialog($owner)
+$owner.Dispose()
+if ($res -eq [System.Windows.Forms.DialogResult]::OK) {{
+    Write-Output $dlg.SelectedPath
+}}
+"""
+    proc = subprocess.run(
+        ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or "Folder picker failed.")
+    selected = proc.stdout.strip()
+    return selected if selected else None
+
+
 class WebBridgeState:
     """Thread-safe holder for the active LocalAgent session and pending UI approvals."""
 
-    def __init__(self, config: AgentConfig, *, recipes_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        config: AgentConfig,
+        *,
+        recipes_dir: Path | None = None,
+        shutdown_callback: Callable[[], None] | None = None,
+        folder_picker: Callable[[str | None], str | None] | None = None,
+    ) -> None:
         self.config = config
         self.recipes_dir = recipes_dir
+        self.shutdown_callback = shutdown_callback
+        self.folder_picker = folder_picker or _pick_folder_windows
         self.token = secrets.token_urlsafe(24)
         self.lock = threading.Lock()
         self.run_lock = threading.Lock()
@@ -99,7 +154,7 @@ class WebBridgeState:
         history_path = self.config.history_file or (Path.cwd() / ".local_agent_history.json")
         last_undo = HistoryStore(history_path).peek_last()
         recipes = [
-            {"name": r.name, "title": r.title}
+            {"name": r.name, "title": r.title, "prompt": r.prompt}
             for r in list_recipes(self.recipes_dir)
         ]
         user_home = Path.home()
@@ -129,8 +184,19 @@ class WebBridgeState:
         }
 
 
-def create_app(config: AgentConfig, *, recipes_dir: Path | None = None) -> tuple[FastAPI, WebBridgeState]:
-    state = WebBridgeState(config, recipes_dir=recipes_dir)
+def create_app(
+    config: AgentConfig,
+    *,
+    recipes_dir: Path | None = None,
+    shutdown_callback: Callable[[], None] | None = None,
+    folder_picker: Callable[[str | None], str | None] | None = None,
+) -> tuple[FastAPI, WebBridgeState]:
+    state = WebBridgeState(
+        config,
+        recipes_dir=recipes_dir,
+        shutdown_callback=shutdown_callback,
+        folder_picker=folder_picker,
+    )
     app = FastAPI(title="local-agent localhost bridge", docs_url=None, redoc_url=None)
 
     def _require_token(x_local_agent_token: str | None) -> None:
@@ -159,6 +225,57 @@ def create_app(config: AgentConfig, *, recipes_dir: Path | None = None) -> tuple
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    @app.post("/api/pick-folder")
+    async def post_pick_folder(
+        req: FolderPickRequest,
+        x_local_agent_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _require_token(x_local_agent_token)
+        initial = req.initial_dir or (str(state.config.allowed_roots[0]) if state.config.allowed_roots else None)
+        try:
+            chosen = await asyncio.to_thread(state.folder_picker, initial)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+        if not chosen:
+            return {"cancelled": True, "path": None}
+        return {"cancelled": False, "path": chosen}
+
+    @app.get("/api/recipes/{name}")
+    def get_recipe(name: str) -> dict[str, Any]:
+        try:
+            rec = load_recipe(name, recipes_dir=state.recipes_dir)
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        return {"name": rec.name, "title": rec.title, "prompt": rec.prompt}
+
+    @app.post("/api/recipes")
+    def post_recipe(
+        req: RecipeSaveRequest,
+        x_local_agent_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _require_token(x_local_agent_token)
+        try:
+            rec = save_recipe(req.name, req.title, req.prompt, recipes_dir=state.recipes_dir)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {
+            "ok": True,
+            "recipe": {"name": rec.name, "title": rec.title, "prompt": rec.prompt},
+            "state": state.snapshot(),
+        }
+
+    @app.delete("/api/recipes/{name}")
+    def remove_recipe(
+        name: str,
+        x_local_agent_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _require_token(x_local_agent_token)
+        try:
+            delete_recipe(name, recipes_dir=state.recipes_dir)
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        return {"ok": True, "state": state.snapshot()}
+
     @app.post("/api/clear")
     def post_clear(x_local_agent_token: str | None = Header(default=None)) -> dict[str, Any]:
         _require_token(x_local_agent_token)
@@ -174,6 +291,13 @@ def create_app(config: AgentConfig, *, recipes_dir: Path | None = None) -> tuple
         history_path = state.config.history_file or (Path.cwd() / ".local_agent_history.json")
         res = HistoryStore(history_path).undo_last(dry_run=req.dry_run)
         return {**res, "state": state.snapshot()}
+
+    @app.post("/api/shutdown")
+    def post_shutdown(x_local_agent_token: str | None = Header(default=None)) -> dict[str, Any]:
+        _require_token(x_local_agent_token)
+        if state.shutdown_callback is not None:
+            threading.Timer(0.25, state.shutdown_callback).start()
+        return {"ok": True, "message": "Local server shutting down."}
 
     @app.post("/api/approve/{approval_id}")
     def post_approve(
@@ -205,7 +329,7 @@ def create_app(config: AgentConfig, *, recipes_dir: Path | None = None) -> tuple
                     recipes_dir=state.recipes_dir,
                     extra_instructions=prompt_text,
                 )
-            except FileNotFoundError as exc:
+            except (FileNotFoundError, ValueError) as exc:
                 raise HTTPException(status_code=404, detail=str(exc))
             prompt_text = rec.prompt
             recipe_title = f"{rec.name} ({rec.title})"
@@ -231,7 +355,6 @@ def create_app(config: AgentConfig, *, recipes_dir: Path | None = None) -> tuple
                     ],
                 }
             )
-            # Wait up to 10 minutes for user click in the browser
             resolved = pending.event.wait(timeout=600)
             state.pending.pop(approval_id, None)
             if not resolved:
@@ -314,12 +437,23 @@ def run_web_server(
         dry_run=dry_run,
         enable_thinking=False if no_think else None,
     )
-    app, _state = create_app(cfg, recipes_dir=recipes_dir)
+    server_holder: dict[str, uvicorn.Server | None] = {"server": None}
+
+    def request_shutdown() -> None:
+        srv = server_holder.get("server")
+        if srv is not None:
+            srv.should_exit = True
+
+    app, _state = create_app(cfg, recipes_dir=recipes_dir, shutdown_callback=request_shutdown)
+    uv_config = uvicorn.Config(app, host=host, port=port, log_level="warning")
+    server = uvicorn.Server(uv_config)
+    server_holder["server"] = server
+
     url = f"http://{host}:{port}"
     print(f"local-agent web UI running at {url} (loopback only)")
     if open_browser:
         threading.Timer(0.9, lambda: webbrowser.open(url)).start()
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    server.run()
 
 
 def main() -> None:

@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
+
+from send2trash import send2trash
+
+_SLUGS_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,48}$")
 
 
 @dataclass(slots=True)
@@ -16,9 +21,18 @@ def default_recipes_dir() -> Path:
     cwd_recipes = Path.cwd() / "recipes"
     if cwd_recipes.is_dir():
         return cwd_recipes.resolve()
-    # Fallback to repo root when invoked via installed entrypoint
     pkg_root_recipes = Path(__file__).resolve().parents[2] / "recipes"
     return pkg_root_recipes.resolve()
+
+
+def normalize_recipe_name(name: str) -> str:
+    slug = name.strip().lower().removesuffix(".md")
+    slug = re.sub(r"[\s]+", "-", slug)
+    if not _SLUGS_RE.match(slug):
+        raise ValueError(
+            "Recipe name must start with a letter/digit and use only lowercase letters, digits, '-' or '_' (max 49 chars)."
+        )
+    return slug
 
 
 def _parse_recipe_file(path: Path) -> Recipe:
@@ -46,7 +60,7 @@ def load_recipe(
     recipes_dir: Path | None = None,
     extra_instructions: str = "",
 ) -> Recipe:
-    clean = name.strip().removesuffix(".md")
+    clean = normalize_recipe_name(name)
     directory = (recipes_dir or default_recipes_dir()).resolve()
     candidate = directory / f"{clean}.md"
     if not candidate.is_file():
@@ -61,3 +75,35 @@ def load_recipe(
             path=recipe.path,
         )
     return recipe
+
+
+def save_recipe(
+    name: str,
+    title: str,
+    prompt: str,
+    *,
+    recipes_dir: Path | None = None,
+) -> Recipe:
+    slug = normalize_recipe_name(name)
+    clean_title = title.strip() or slug.replace("-", " ").title()
+    clean_prompt = prompt.strip()
+    if not clean_prompt:
+        raise ValueError("Recipe prompt cannot be empty.")
+    directory = (recipes_dir or default_recipes_dir()).resolve()
+    directory.mkdir(parents=True, exist_ok=True)
+    target = (directory / f"{slug}.md").resolve()
+    if target.parent != directory:
+        raise ValueError("Invalid recipe path.")
+    content = f"# {clean_title}\n\n{clean_prompt}\n"
+    target.write_text(content, encoding="utf-8")
+    return _parse_recipe_file(target)
+
+
+def delete_recipe(name: str, *, recipes_dir: Path | None = None) -> bool:
+    slug = normalize_recipe_name(name)
+    directory = (recipes_dir or default_recipes_dir()).resolve()
+    target = (directory / f"{slug}.md").resolve()
+    if target.parent != directory or not target.is_file():
+        raise FileNotFoundError(f"Recipe '{name}' not found.")
+    send2trash(str(target))
+    return True

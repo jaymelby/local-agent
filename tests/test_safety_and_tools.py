@@ -463,3 +463,76 @@ def test_web_bridge_auth_and_sse_streaming_with_approval(tmp_path: Path) -> None
     assert "tool_end" in types
     assert "done" in types
     assert (sandbox / "finance").is_dir()
+
+
+def test_web_recipe_crud_folder_picker_and_shutdown(tmp_path: Path) -> None:
+    import time
+    from fastapi.testclient import TestClient
+    from local_agent.config import AgentConfig
+    from local_agent.web import create_app
+
+    sandbox = seed_sandbox(tmp_path / "sandbox", reset=True)
+    recipes_dir = tmp_path / "recipes"
+    recipes_dir.mkdir()
+    picked_dir = tmp_path / "chosen_folder"
+    picked_dir.mkdir()
+    shutdown_called = {"flag": False}
+
+    cfg = AgentConfig(
+        allowed_roots=[sandbox],
+        history_file=tmp_path / "hist.json",
+        enable_windows_tools=False,
+    )
+    app, state = create_app(
+        cfg,
+        recipes_dir=recipes_dir,
+        shutdown_callback=lambda: shutdown_called.__setitem__("flag", True),
+        folder_picker=lambda initial: str(picked_dir),
+    )
+    client = TestClient(app)
+    hdrs = {"X-Local-Agent-Token": state.token}
+
+    # 1. Create recipe + verify persisted + edit + block traversal slug + delete
+    r_bad = client.post(
+        "/api/recipes",
+        headers=hdrs,
+        json={"name": "../escape", "title": "Bad", "prompt": "nope"},
+    )
+    assert r_bad.status_code == 400
+
+    r_create = client.post(
+        "/api/recipes",
+        headers=hdrs,
+        json={"name": "weekly-sweep", "title": "Weekly Sweep", "prompt": "1. List files.\n2. Sort them."},
+    )
+    assert r_create.status_code == 200
+    assert (recipes_dir / "weekly-sweep.md").is_file()
+
+    r_get = client.get("/api/recipes/weekly-sweep")
+    assert r_get.status_code == 200
+    assert r_get.json()["title"] == "Weekly Sweep"
+
+    r_edit = client.post(
+        "/api/recipes",
+        headers=hdrs,
+        json={"name": "weekly-sweep", "title": "Weekly Sweep v2", "prompt": "Updated prompt."},
+    )
+    assert r_edit.status_code == 200
+    assert client.get("/api/recipes/weekly-sweep").json()["title"] == "Weekly Sweep v2"
+
+    r_del = client.delete("/api/recipes/weekly-sweep", headers=hdrs)
+    assert r_del.status_code == 200
+    assert not (recipes_dir / "weekly-sweep.md").exists()
+
+    # 2. Folder picker requires token and returns selected directory
+    assert client.post("/api/pick-folder", json={}).status_code == 403
+    r_pick = client.post("/api/pick-folder", headers=hdrs, json={"initial_dir": str(sandbox)})
+    assert r_pick.status_code == 200
+    assert r_pick.json() == {"cancelled": False, "path": str(picked_dir)}
+
+    # 3. Shutdown requires token and schedules clean server exit callback
+    assert client.post("/api/shutdown").status_code == 403
+    r_stop = client.post("/api/shutdown", headers=hdrs)
+    assert r_stop.status_code == 200
+    time.sleep(0.35)
+    assert shutdown_called["flag"] is True

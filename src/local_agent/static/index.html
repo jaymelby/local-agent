@@ -29,16 +29,16 @@
     font-family: var(--sans);
     height: 100vh;
     display: grid;
-    grid-template-columns: 310px 1fr;
+    grid-template-columns: 325px 1fr;
     overflow: hidden;
   }
   aside {
     background: var(--panel);
     border-right: 1px solid var(--border);
-    padding: 18px 16px;
+    padding: 16px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 13px;
     overflow-y: auto;
   }
   .brand {
@@ -46,11 +46,7 @@
     align-items: center;
     justify-content: space-between;
   }
-  .brand h1 {
-    font-size: 16px;
-    margin: 0;
-    letter-spacing: 0.2px;
-  }
+  .brand h1 { font-size: 16px; margin: 0; letter-spacing: 0.2px; }
   .badge {
     font-size: 11px;
     padding: 2px 8px;
@@ -59,15 +55,21 @@
     color: var(--accent);
     border: 1px solid rgba(88,166,255,0.3);
   }
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+  }
   .section-label {
     font-size: 11px;
     text-transform: uppercase;
     letter-spacing: 0.7px;
     color: var(--muted);
-    margin-bottom: 6px;
     display: block;
   }
   .field { display: flex; flex-direction: column; gap: 4px; }
+  .input-row { display: flex; gap: 6px; }
   input[type="text"], select {
     width: 100%;
     background: var(--bg);
@@ -78,7 +80,7 @@
     font-size: 13px;
     outline: none;
   }
-  input[type="text"]:focus, select:focus { border-color: var(--accent); }
+  input[type="text"]:focus, select:focus, textarea:focus { border-color: var(--accent); }
   .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
   .pill {
     font-size: 11px;
@@ -105,12 +107,13 @@
     color: var(--text);
     border: 1px solid var(--border);
     border-radius: 7px;
-    padding: 8px 12px;
-    font-size: 13px;
+    padding: 7px 11px;
+    font-size: 12.5px;
     cursor: pointer;
     text-align: left;
   }
-  .btn:hover { border-color: var(--accent); }
+  .btn:hover:not(:disabled) { border-color: var(--accent); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
   .btn-primary {
     background: #1f6feb;
     border-color: #388bfd;
@@ -118,14 +121,23 @@
     text-align: center;
     font-weight: 600;
   }
-  .btn-primary:hover { background: #388bfd; }
-  .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary:hover:not(:disabled) { background: #388bfd; }
   .btn-danger { border-color: rgba(248,81,73,0.45); color: #ff7b72; text-align: center; }
+  .btn-danger:hover:not(:disabled) { background: rgba(248,81,73,0.14); border-color: var(--red); }
   .btn-success { background: #238636; border-color: #2ea043; color: #fff; text-align: center; font-weight: 600; }
+  .btn-xs { padding: 3px 8px; font-size: 11px; }
   .recipe-list { display: flex; flex-direction: column; gap: 6px; }
-  .recipe-btn { display: flex; flex-direction: column; gap: 2px; }
-  .recipe-btn strong { font-size: 12.5px; color: var(--accent); }
-  .recipe-btn span { font-size: 11.5px; color: var(--muted); }
+  .recipe-row { display: flex; gap: 5px; align-items: stretch; }
+  .recipe-btn { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .recipe-btn strong { font-size: 12.5px; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recipe-btn span { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recipe-edit-btn {
+    padding: 0 9px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .recipe-edit-btn:hover { color: var(--text); }
   main {
     display: flex;
     flex-direction: column;
@@ -152,6 +164,7 @@
     background: var(--yellow);
     animation: pulse 1.1s infinite ease-in-out;
   }
+  .dot.stopped { background: var(--red); animation: none; }
   @keyframes pulse {
     0%, 100% { transform: scale(1); opacity: 1; }
     50% { transform: scale(1.45); opacity: 0.45; }
@@ -212,11 +225,7 @@
     padding: 12px 14px;
     margin: 10px 0;
   }
-  .approval-card h3 {
-    margin: 0 0 8px 0;
-    font-size: 13.5px;
-    color: #e3b341;
-  }
+  .approval-card h3 { margin: 0 0 8px 0; font-size: 13.5px; color: #e3b341; }
   .approval-table {
     width: 100%;
     border-collapse: collapse;
@@ -256,8 +265,48 @@
     max-height: 150px;
     outline: none;
   }
-  textarea:focus { border-color: var(--accent); }
-  .footer-note { font-size: 11px; color: var(--muted); margin-top: auto; padding-top: 8px; }
+  .footer-zone {
+    margin-top: auto;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .footer-note { font-size: 11px; color: var(--muted); }
+  /* Modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.68);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    width: 560px;
+    max-width: 94vw;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+  }
+  .modal h2 { margin: 0; font-size: 16px; }
+  .modal textarea {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    min-height: 220px;
+    max-height: 420px;
+    resize: vertical;
+  }
+  .modal-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .modal-error { color: var(--red); font-size: 12px; min-height: 16px; }
 </style>
 </head>
 <body>
@@ -284,7 +333,10 @@
 
     <div class="field">
       <label class="section-label">Allowed Folder (Sandbox Root)</label>
-      <input type="text" id="rootInput" />
+      <div class="input-row">
+        <input type="text" id="rootInput" />
+        <button class="btn" id="browseBtn" style="white-space:nowrap;" onclick="pickFolder()">Browse…</button>
+      </div>
       <div class="pill-row" id="rootPresets"></div>
     </div>
 
@@ -301,7 +353,10 @@
     <button class="btn btn-primary" onclick="applyConfig()">Apply Settings</button>
 
     <div>
-      <span class="section-label">Recipes</span>
+      <div class="section-head">
+        <span class="section-label" style="margin:0;">Recipes</span>
+        <button class="btn btn-xs" onclick="openRecipeModal(null)">+ New</button>
+      </div>
       <div class="recipe-list" id="recipeList"></div>
     </div>
 
@@ -310,7 +365,10 @@
       <button class="btn btn-danger" style="flex:1;" id="undoBtn" onclick="undoLast()">Undo Run</button>
     </div>
 
-    <div class="footer-note" id="undoInfo">No recorded runs yet.</div>
+    <div class="footer-zone">
+      <div class="footer-note" id="undoInfo">No recorded runs yet.</div>
+      <button class="btn btn-danger" id="stopBtn" onclick="stopServerAndClose()">Stop Server &amp; Close Page</button>
+    </div>
   </aside>
 
   <main>
@@ -325,7 +383,7 @@
     <div class="chat-scroll" id="chatScroll">
       <div class="msg assistant">
         <div class="msg-header"><span>local-agent</span><span>ready</span></div>
-        <div class="answer-body">Pick a folder and model on the left, click a <strong>Recipe</strong>, or type any file-management or Windows inspection request below. Live step progress, streaming tokens, and batch-approval tables appear right here in real time.</div>
+        <div class="answer-body">Pick a folder with <strong>Browse…</strong>, click or edit a <strong>Recipe</strong>, or type any file-management or Windows inspection request below. Live step progress, streaming tokens, and batch-approval tables appear right here in real time.</div>
       </div>
     </div>
 
@@ -337,11 +395,41 @@
     </div>
   </main>
 
+  <!-- Recipe Create/Edit Modal -->
+  <div class="modal-backdrop" id="recipeModal">
+    <div class="modal">
+      <h2 id="modalTitle">New Recipe</h2>
+      <div class="field">
+        <label class="section-label">Recipe Slug (filename in ./recipes/)</label>
+        <input type="text" id="recName" placeholder="e.g. weekly-desktop-sweep" />
+      </div>
+      <div class="field">
+        <label class="section-label">Display Title</label>
+        <input type="text" id="recTitle" placeholder="e.g. Weekly Desktop Sweep" />
+      </div>
+      <div class="field">
+        <label class="section-label">Prompt Instructions (Markdown)</label>
+        <textarea id="recPrompt" placeholder="1. Inspect the folder with list_dir..."></textarea>
+      </div>
+      <div class="modal-error" id="recError"></div>
+      <div class="modal-actions">
+        <button class="btn btn-danger" id="recDeleteBtn" onclick="deleteEditingRecipe()" style="display:none;">Delete Recipe</button>
+        <div style="display:flex; gap:8px; margin-left:auto;">
+          <button class="btn" onclick="closeRecipeModal()">Cancel</button>
+          <button class="btn btn-primary" onclick="saveEditingRecipe()">Save Recipe</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
 <script>
 const TOKEN = "__LOCAL_AGENT_TOKEN__";
 let busy = false;
+let serverStopped = false;
 let timerHandle = null;
 let runStartMs = 0;
+let cachedRecipes = [];
+let editingRecipeName = null;
 
 function headers() {
   return { "Content-Type": "application/json", "X-Local-Agent-Token": TOKEN };
@@ -352,7 +440,7 @@ function setStatus(text, isBusy = false, meta = "") {
   const dot = document.getElementById("statusDot");
   dot.classList.toggle("busy", isBusy);
   if (meta !== null) document.getElementById("statusMeta").textContent = meta;
-  document.getElementById("sendBtn").disabled = isBusy;
+  document.getElementById("sendBtn").disabled = isBusy || serverStopped;
   busy = isBusy;
   if (isBusy && !timerHandle) {
     runStartMs = Date.now();
@@ -370,7 +458,12 @@ function setUrl(u) {
   document.getElementById("baseUrl").value = u;
 }
 
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+}
+
 function renderState(st) {
+  cachedRecipes = st.recipes || [];
   document.getElementById("baseUrl").value = st.base_url || "";
   document.getElementById("rootInput").value = (st.allowed_roots || [])[0] || "";
   document.getElementById("thinkingToggle").checked = st.enable_thinking === true;
@@ -403,12 +496,24 @@ function renderState(st) {
 
   const recEl = document.getElementById("recipeList");
   recEl.innerHTML = "";
-  for (const r of (st.recipes || [])) {
-    const b = document.createElement("button");
-    b.className = "btn recipe-btn";
-    b.innerHTML = `<strong>${escapeHtml(r.name)}</strong><span>${escapeHtml(r.title)}</span>`;
-    b.onclick = () => runRecipe(r.name);
-    recEl.appendChild(b);
+  for (const r of cachedRecipes) {
+    const row = document.createElement("div");
+    row.className = "recipe-row";
+
+    const runBtn = document.createElement("button");
+    runBtn.className = "btn recipe-btn";
+    runBtn.innerHTML = `<strong>${escapeHtml(r.name)}</strong><span>${escapeHtml(r.title)}</span>`;
+    runBtn.onclick = () => runRecipe(r.name);
+
+    const editBtn = document.createElement("button");
+    editBtn.className = "btn recipe-edit-btn";
+    editBtn.title = "Edit recipe";
+    editBtn.textContent = "✎";
+    editBtn.onclick = () => openRecipeModal(r.name);
+
+    row.appendChild(runBtn);
+    row.appendChild(editBtn);
+    recEl.appendChild(row);
   }
 
   const undoInfo = document.getElementById("undoInfo");
@@ -421,17 +526,42 @@ function renderState(st) {
   }
 }
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
-}
-
 async function loadState() {
   const r = await fetch("/api/state");
-  const st = await r.json();
-  renderState(st);
+  renderState(await r.json());
+}
+
+async function pickFolder() {
+  if (busy || serverStopped) return;
+  const btn = document.getElementById("browseBtn");
+  btn.disabled = true;
+  setStatus("Waiting for Windows folder picker...", false, "");
+  try {
+    const cur = document.getElementById("rootInput").value.trim();
+    const r = await fetch("/api/pick-folder", {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ initial_dir: cur || null }),
+    });
+    if (!r.ok) {
+      const e = await r.json().catch(() => ({ detail: r.statusText }));
+      setStatus("Folder picker error: " + (e.detail || r.statusText), false);
+      return;
+    }
+    const data = await r.json();
+    if (!data.cancelled && data.path) {
+      document.getElementById("rootInput").value = data.path;
+      await applyConfig();
+    } else {
+      setStatus("Idle — ready", false, "");
+    }
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function applyConfig() {
+  if (serverStopped) return;
   const custom = document.getElementById("modelCustom").value.trim();
   const model = custom || document.getElementById("modelSelect").value;
   const payload = {
@@ -451,14 +581,88 @@ async function applyConfig() {
   setStatus("Settings applied — ready", false, model);
 }
 
+/* Recipe Editor Modal */
+function openRecipeModal(name) {
+  editingRecipeName = name;
+  document.getElementById("recError").textContent = "";
+  const nameInput = document.getElementById("recName");
+  const titleInput = document.getElementById("recTitle");
+  const promptInput = document.getElementById("recPrompt");
+  const delBtn = document.getElementById("recDeleteBtn");
+
+  if (name) {
+    const found = cachedRecipes.find(r => r.name === name);
+    document.getElementById("modalTitle").textContent = `Edit Recipe: ${name}`;
+    nameInput.value = found ? found.name : name;
+    nameInput.disabled = true;
+    titleInput.value = found ? found.title : "";
+    promptInput.value = found ? found.prompt : "";
+    delBtn.style.display = "inline-block";
+  } else {
+    document.getElementById("modalTitle").textContent = "New Recipe";
+    nameInput.value = "";
+    nameInput.disabled = false;
+    titleInput.value = "";
+    promptInput.value = "";
+    delBtn.style.display = "none";
+  }
+  document.getElementById("recipeModal").classList.add("open");
+}
+
+function closeRecipeModal() {
+  document.getElementById("recipeModal").classList.remove("open");
+}
+
+async function saveEditingRecipe() {
+  const name = document.getElementById("recName").value.trim();
+  const title = document.getElementById("recTitle").value.trim();
+  const prompt = document.getElementById("recPrompt").value.trim();
+  const errEl = document.getElementById("recError");
+  errEl.textContent = "";
+
+  const r = await fetch("/api/recipes", {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ name, title, prompt }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({ detail: r.statusText }));
+    errEl.textContent = e.detail || r.statusText;
+    return;
+  }
+  const data = await r.json();
+  if (data.state) renderState(data.state);
+  closeRecipeModal();
+  setStatus(`Saved recipe '${data.recipe.name}'`, false, "");
+}
+
+async function deleteEditingRecipe() {
+  if (!editingRecipeName) return;
+  if (!confirm(`Send recipe '${editingRecipeName}.md' to the Recycle Bin?`)) return;
+  const r = await fetch(`/api/recipes/${encodeURIComponent(editingRecipeName)}`, {
+    method: "DELETE",
+    headers: headers(),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({ detail: r.statusText }));
+    document.getElementById("recError").textContent = e.detail || r.statusText;
+    return;
+  }
+  const data = await r.json();
+  if (data.state) renderState(data.state);
+  closeRecipeModal();
+  setStatus(`Deleted recipe '${editingRecipeName}'`, false, "");
+}
+
 async function clearChat() {
+  if (serverStopped) return;
   await fetch("/api/clear", { method: "POST", headers: headers() });
   document.getElementById("chatScroll").innerHTML = "";
   setStatus("Conversation cleared", false, "");
 }
 
 async function undoLast() {
-  if (busy) return;
+  if (busy || serverStopped) return;
   if (!confirm("Revert the most recent recorded file-management run?")) return;
   const r = await fetch("/api/undo", { method: "POST", headers: headers(), body: JSON.stringify({ dry_run: false }) });
   const data = await r.json();
@@ -466,6 +670,22 @@ async function undoLast() {
   const lines = [`Undo ${data.ok ? "complete" : "failed"}: ${(data.reverted || []).length} step(s) reverted.`];
   for (const w of (data.warnings || [])) lines.push("Warning: " + w);
   appendSimpleAssistant("Undo", lines.join("\n"));
+}
+
+async function stopServerAndClose() {
+  if (!confirm("Stop the local-agent localhost server and close this page?")) return;
+  serverStopped = true;
+  document.querySelectorAll("button, input, select, textarea").forEach(el => el.disabled = true);
+  try {
+    await fetch("/api/shutdown", { method: "POST", headers: headers() });
+  } catch (_) {}
+  const dot = document.getElementById("statusDot");
+  dot.classList.remove("busy");
+  dot.classList.add("stopped");
+  document.getElementById("statusText").textContent = "Server stopped — you can close this tab.";
+  document.getElementById("statusMeta").textContent = "offline";
+  appendSimpleAssistant("shutdown", "The local-agent localhost server has been stopped cleanly. You may close this browser tab.");
+  setTimeout(() => { window.close(); }, 350);
 }
 
 function appendSimpleAssistant(meta, text) {
@@ -488,6 +708,7 @@ function formatAction(tool, args) {
 }
 
 async function runRecipe(name) {
+  if (busy || serverStopped) return;
   const extra = document.getElementById("promptInput").value.trim();
   document.getElementById("promptInput").value = "";
   await startStream({ prompt: extra, recipe: name }, extra ? `/run ${name} — ${extra}` : `/run ${name}`);
@@ -495,13 +716,13 @@ async function runRecipe(name) {
 
 async function sendMessage() {
   const text = document.getElementById("promptInput").value.trim();
-  if (!text || busy) return;
+  if (!text || busy || serverStopped) return;
   document.getElementById("promptInput").value = "";
   await startStream({ prompt: text }, text);
 }
 
 async function startStream(payload, displayPrompt) {
-  if (busy) return;
+  if (busy || serverStopped) return;
   const scroll = document.getElementById("chatScroll");
 
   const userEl = document.createElement("div");
@@ -671,6 +892,10 @@ document.getElementById("promptInput").addEventListener("keydown", (e) => {
     e.preventDefault();
     sendMessage();
   }
+});
+
+document.getElementById("recipeModal").addEventListener("click", (e) => {
+  if (e.target.id === "recipeModal") closeRecipeModal();
 });
 
 loadState();
