@@ -1,0 +1,352 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import queue
+import secrets
+import threading
+import webbrowser
+from pathlib import Path
+from typing import Any
+
+import httpx
+import uvicorn
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import HTMLResponse, StreamingResponse
+from pydantic import BaseModel
+
+from .agent import LocalAgent
+from .config import AgentConfig
+from .history import HistoryStore
+from .recipes import list_recipes, load_recipe
+
+_STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+class ConfigUpdate(BaseModel):
+    base_url: str | None = None
+    model: str | None = None
+    allowed_roots: list[str] | None = None
+    dry_run: bool | None = None
+    enable_thinking: bool | None = None
+
+
+class ChatRequest(BaseModel):
+    prompt: str = ""
+    recipe: str | None = None
+
+
+class ApprovalDecision(BaseModel):
+    decisions: list[bool]
+
+
+class UndoRequest(BaseModel):
+    dry_run: bool = False
+
+
+class _PendingApproval:
+    def __init__(self, count: int) -> None:
+        self.event = threading.Event()
+        self.decisions: list[bool] = [False] * count
+
+
+class WebBridgeState:
+    """Thread-safe holder for the active LocalAgent session and pending UI approvals."""
+
+    def __init__(self, config: AgentConfig, *, recipes_dir: Path | None = None) -> None:
+        self.config = config
+        self.recipes_dir = recipes_dir
+        self.token = secrets.token_urlsafe(24)
+        self.lock = threading.Lock()
+        self.run_lock = threading.Lock()
+        self.pending: dict[str, _PendingApproval] = {}
+        self.agent = self._make_agent()
+
+    def _make_agent(self) -> LocalAgent:
+        return LocalAgent(self.config)
+
+    def update_config(self, upd: ConfigUpdate) -> dict[str, Any]:
+        with self.lock:
+            if upd.base_url is not None and upd.base_url.strip():
+                self.config.base_url = upd.base_url.strip().rstrip("/")
+            if upd.model is not None and upd.model.strip():
+                self.config.model = upd.model.strip()
+            if upd.allowed_roots is not None:
+                cleaned = [Path(p).expanduser().resolve() for p in upd.allowed_roots if p.strip()]
+                if not cleaned:
+                    raise ValueError("At least one valid root folder is required.")
+                self.config.allowed_roots = cleaned
+            if upd.dry_run is not None:
+                self.config.dry_run = bool(upd.dry_run)
+            if upd.enable_thinking is not None:
+                self.config.enable_thinking = upd.enable_thinking
+            self.agent = self._make_agent()
+            return self.snapshot()
+
+    def fetch_models(self) -> list[str]:
+        try:
+            r = httpx.get(f"{self.config.base_url.rstrip('/')}/models", timeout=3.0)
+            if r.status_code == 200:
+                data = r.json().get("data", [])
+                return [str(item["id"]) for item in data if isinstance(item, dict) and item.get("id")]
+        except Exception:
+            pass
+        return []
+
+    def snapshot(self) -> dict[str, Any]:
+        history_path = self.config.history_file or (Path.cwd() / ".local_agent_history.json")
+        last_undo = HistoryStore(history_path).peek_last()
+        recipes = [
+            {"name": r.name, "title": r.title}
+            for r in list_recipes(self.recipes_dir)
+        ]
+        user_home = Path.home()
+        presets = [
+            {"label": "Sandbox", "path": str((Path.cwd() / "sandbox").resolve())},
+            {"label": "Downloads", "path": str((user_home / "Downloads").resolve())},
+            {"label": "Documents", "path": str((user_home / "Documents").resolve())},
+        ]
+        return {
+            "base_url": self.config.base_url,
+            "model": self.config.model,
+            "allowed_roots": [str(r) for r in self.config.allowed_roots],
+            "dry_run": self.config.dry_run,
+            "enable_thinking": self.config.enable_thinking,
+            "available_models": self.fetch_models(),
+            "recipes": recipes,
+            "root_presets": [p for p in presets if Path(p["path"]).exists()],
+            "last_undo": (
+                {
+                    "timestamp": last_undo.get("timestamp"),
+                    "prompt": last_undo.get("prompt"),
+                    "op_count": len(last_undo.get("operations", [])),
+                }
+                if last_undo
+                else None
+            ),
+        }
+
+
+def create_app(config: AgentConfig, *, recipes_dir: Path | None = None) -> tuple[FastAPI, WebBridgeState]:
+    state = WebBridgeState(config, recipes_dir=recipes_dir)
+    app = FastAPI(title="local-agent localhost bridge", docs_url=None, redoc_url=None)
+
+    def _require_token(x_local_agent_token: str | None) -> None:
+        if not x_local_agent_token or not secrets.compare_digest(x_local_agent_token, state.token):
+            raise HTTPException(status_code=403, detail="Invalid or missing session token.")
+
+    @app.get("/", response_class=HTMLResponse)
+    def index() -> HTMLResponse:
+        html_path = _STATIC_DIR / "index.html"
+        html = html_path.read_text(encoding="utf-8")
+        html = html.replace("__LOCAL_AGENT_TOKEN__", state.token)
+        return HTMLResponse(content=html)
+
+    @app.get("/api/state")
+    def get_state() -> dict[str, Any]:
+        return state.snapshot()
+
+    @app.post("/api/config")
+    def post_config(
+        upd: ConfigUpdate,
+        x_local_agent_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _require_token(x_local_agent_token)
+        try:
+            return state.update_config(upd)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/clear")
+    def post_clear(x_local_agent_token: str | None = Header(default=None)) -> dict[str, Any]:
+        _require_token(x_local_agent_token)
+        state.agent.reset_conversation()
+        return {"ok": True}
+
+    @app.post("/api/undo")
+    def post_undo(
+        req: UndoRequest,
+        x_local_agent_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _require_token(x_local_agent_token)
+        history_path = state.config.history_file or (Path.cwd() / ".local_agent_history.json")
+        res = HistoryStore(history_path).undo_last(dry_run=req.dry_run)
+        return {**res, "state": state.snapshot()}
+
+    @app.post("/api/approve/{approval_id}")
+    def post_approve(
+        approval_id: str,
+        body: ApprovalDecision,
+        x_local_agent_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _require_token(x_local_agent_token)
+        pending = state.pending.get(approval_id)
+        if pending is None:
+            raise HTTPException(status_code=404, detail="Approval request not found or already resolved.")
+        pending.decisions = [bool(d) for d in body.decisions]
+        pending.event.set()
+        return {"ok": True}
+
+    @app.post("/api/chat/stream")
+    async def post_chat_stream(
+        req: ChatRequest,
+        x_local_agent_token: str | None = Header(default=None),
+    ) -> StreamingResponse:
+        _require_token(x_local_agent_token)
+
+        prompt_text = req.prompt.strip()
+        recipe_title: str | None = None
+        if req.recipe:
+            try:
+                rec = load_recipe(
+                    req.recipe,
+                    recipes_dir=state.recipes_dir,
+                    extra_instructions=prompt_text,
+                )
+            except FileNotFoundError as exc:
+                raise HTTPException(status_code=404, detail=str(exc))
+            prompt_text = rec.prompt
+            recipe_title = f"{rec.name} ({rec.title})"
+        if not prompt_text:
+            raise HTTPException(status_code=400, detail="Prompt or recipe is required.")
+
+        event_q: queue.Queue[dict[str, Any] | None] = queue.Queue()
+
+        def emit(ev: dict[str, Any]) -> None:
+            event_q.put(ev)
+
+        def ui_batch_approval(calls: list[tuple[str, dict[str, Any]]]) -> list[bool]:
+            approval_id = secrets.token_hex(8)
+            pending = _PendingApproval(len(calls))
+            state.pending[approval_id] = pending
+            emit(
+                {
+                    "type": "approval_request",
+                    "approval_id": approval_id,
+                    "actions": [
+                        {"index": i, "tool": name, "arguments": args}
+                        for i, (name, args) in enumerate(calls)
+                    ],
+                }
+            )
+            # Wait up to 10 minutes for user click in the browser
+            resolved = pending.event.wait(timeout=600)
+            state.pending.pop(approval_id, None)
+            if not resolved:
+                return [False] * len(calls)
+            decisions = pending.decisions
+            if len(decisions) < len(calls):
+                decisions = decisions + [False] * (len(calls) - len(decisions))
+            return decisions[: len(calls)]
+
+        def worker() -> None:
+            if not state.run_lock.acquire(blocking=False):
+                emit({"type": "error", "message": "Another run is already in progress. Wait for it to finish."})
+                event_q.put(None)
+                return
+            try:
+                if recipe_title:
+                    emit({"type": "info", "message": f"Running recipe: {recipe_title}"})
+                state.agent.batch_approval_callback = ui_batch_approval
+                res = state.agent.run(prompt_text, keep_history=True, on_event=emit)
+                emit(
+                    {
+                        "type": "done",
+                        "final_answer": res.final_answer,
+                        "steps": res.steps,
+                        "latency_s": res.total_latency_s,
+                        "avg_tok_per_s": res.avg_tok_per_s,
+                        "tool_call_count": len(res.tool_calls),
+                        "recorded_mutations": res.recorded_mutations,
+                        "state": state.snapshot(),
+                    }
+                )
+            except Exception as exc:
+                resp = getattr(exc, "response", None)
+                detail = getattr(resp, "text", None) or str(exc)
+                emit({"type": "error", "message": f"{type(exc).__name__}: {detail[:900]}"})
+            finally:
+                state.run_lock.release()
+                event_q.put(None)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+        async def sse_gen():
+            while True:
+                try:
+                    ev = await asyncio.to_thread(event_q.get, True, 1.0)
+                except queue.Empty:
+                    yield ": keepalive\n\n"
+                    continue
+                if ev is None:
+                    break
+                yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(
+            sse_gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    return app, state
+
+
+def run_web_server(
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    base_url: str = "http://127.0.0.1:1234/v1",
+    model: str = "ornith-1.5-9b",
+    roots: list[Path] | None = None,
+    dry_run: bool = False,
+    no_think: bool = True,
+    open_browser: bool = True,
+    recipes_dir: Path | None = None,
+) -> None:
+    if host not in {"127.0.0.1", "localhost"}:
+        raise ValueError("For safety, local-agent web UI only binds to loopback (127.0.0.1 / localhost).")
+    cfg = AgentConfig(
+        base_url=base_url,
+        model=model,
+        allowed_roots=roots or [Path.cwd() / "sandbox"],
+        dry_run=dry_run,
+        enable_thinking=False if no_think else None,
+    )
+    app, _state = create_app(cfg, recipes_dir=recipes_dir)
+    url = f"http://{host}:{port}"
+    print(f"local-agent web UI running at {url} (loopback only)")
+    if open_browser:
+        threading.Timer(0.9, lambda: webbrowser.open(url)).start()
+    uvicorn.run(app, host=host, port=port, log_level="warning")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="local-agent-web",
+        description="Run the localhost browser UI for local-agent (127.0.0.1 only).",
+    )
+    parser.add_argument("--port", type=int, default=8765, help="Localhost port (default: 8765).")
+    parser.add_argument("--base-url", default="http://127.0.0.1:1234/v1", help="LM Studio / Foundry Local / Ollama base URL.")
+    parser.add_argument("--model", default="ornith-1.5-9b", help="Default model ID.")
+    parser.add_argument("--root", action="append", default=[], help="Allowed root folder (repeatable).")
+    parser.add_argument("--dry-run", action="store_true", help="Start in dry-run mode.")
+    parser.add_argument("--think", action="store_true", help="Start with thinking mode ON (default is no-think).")
+    parser.add_argument("--no-browser", action="store_true", help="Do not auto-open the browser tab.")
+    args = parser.parse_args()
+
+    roots = [Path(r) for r in args.root] if args.root else [Path.cwd() / "sandbox"]
+    run_web_server(
+        port=args.port,
+        base_url=args.base_url,
+        model=args.model,
+        roots=roots,
+        dry_run=args.dry_run,
+        no_think=not args.think,
+        open_browser=not args.no_browser,
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -14,7 +14,7 @@ class AgentConfig:
     allowed_roots: list[Path] = field(default_factory=list)
     max_steps: int = 16
     temperature: float = 0.2
-    max_tokens: int = 2048
+    max_tokens: int = 4096
     timeout_s: float = 180.0
     dry_run: bool = False
     auto_approve: bool = False

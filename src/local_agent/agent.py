@@ -59,6 +59,7 @@ class LocalAgent:
         *,
         approval_callback: Callable[[str, dict[str, Any]], bool] | None = None,
         batch_approval_callback: Callable[[list[tuple[str, dict[str, Any]]]], list[bool]] | None = None,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.config = config
         self.guard = PathGuard(config.allowed_roots)
@@ -71,6 +72,7 @@ class LocalAgent:
         self.win_tools = WindowsInspectTools(self.guard, dry_run=config.dry_run)
         self.approval_callback = approval_callback
         self.batch_approval_callback = batch_approval_callback
+        self.on_event = on_event
         self.history = HistoryStore(config.history_file) if config.history_file else None
         self.llm = LocalLLMClient(config)
         self._conversation: list[dict[str, Any]] = []
@@ -161,7 +163,14 @@ class LocalAgent:
             del messages[1:next_user_idx]
             total = sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
 
-    def run(self, user_prompt: str, *, keep_history: bool = False) -> AgentRunResult:
+    def run(
+        self,
+        user_prompt: str,
+        *,
+        keep_history: bool = False,
+        on_event: Callable[[dict[str, Any]], None] | None = None,
+    ) -> AgentRunResult:
+        emit = on_event or self.on_event
         if keep_history:
             if not self._conversation:
                 self._conversation.append({"role": "system", "content": self._build_system_prompt()})
@@ -185,11 +194,35 @@ class LocalAgent:
 
         for step in range(1, self.config.max_steps + 1):
             self._trim_messages_to_budget(messages)
-            turn: TurnResponse = self.llm.chat(messages, tools=self._openai_tools)
+            if emit:
+                emit({"type": "step_start", "step": step, "model": self.config.model})
+                token_cb: Callable[[str, str], None] | None = lambda kind, text, s=step: emit(
+                    {"type": "token", "step": s, "kind": kind, "text": text}
+                )
+            else:
+                token_cb = None
+
+            if token_cb is not None:
+                turn: TurnResponse = self.llm.chat(
+                    messages, tools=self._openai_tools, on_token=token_cb
+                )
+            else:
+                turn = self.llm.chat(messages, tools=self._openai_tools)
             total_latency += turn.latency_s
             total_prompt += turn.prompt_tokens
             total_completion += turn.completion_tokens
             thinking_chars += len(turn.thinking)
+
+            if emit:
+                emit(
+                    {
+                        "type": "llm_done",
+                        "step": step,
+                        "latency_s": turn.latency_s,
+                        "gen_tok_per_s": turn.gen_tok_per_s,
+                        "tool_call_count": len(turn.tool_calls),
+                    }
+                )
 
             if not turn.tool_calls:
                 final_answer = turn.content
@@ -217,6 +250,15 @@ class LocalAgent:
             turn_approvals = self._resolve_turn_approvals(turn.tool_calls)
 
             for tc in turn.tool_calls:
+                if emit:
+                    emit(
+                        {
+                            "type": "tool_start",
+                            "step": step,
+                            "tool": tc.name,
+                            "arguments": tc.arguments,
+                        }
+                    )
                 spec = self._tool_map.get(tc.name)
                 blocked_by_safety = False
                 ok = True
@@ -253,6 +295,18 @@ class LocalAgent:
                         result=result,
                     )
                 )
+                if emit:
+                    emit(
+                        {
+                            "type": "tool_end",
+                            "step": step,
+                            "tool": tc.name,
+                            "arguments": tc.arguments,
+                            "ok": ok,
+                            "blocked_by_safety": blocked_by_safety,
+                            "result_preview": json.dumps(result, ensure_ascii=False)[:220],
+                        }
+                    )
                 serialized = json.dumps(result, ensure_ascii=False)
                 max_tool_chars = self.config.max_tool_output_chars
                 if len(serialized) > max_tool_chars:

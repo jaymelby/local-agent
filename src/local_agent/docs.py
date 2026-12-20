@@ -32,13 +32,19 @@ def extract_document_text(
                 break
         joined = "\n\n".join(chunks)
         truncated = len(joined) > max_chars or total_pages > pages_read
-        return {
+        result: dict[str, Any] = {
             "format": "pdf",
             "total_pages": total_pages,
             "pages_read": pages_read,
             "truncated": truncated,
             "content": joined[:max_chars],
         }
+        if not joined.strip():
+            result["note"] = (
+                "No extractable text found (likely a scanned/image-based PDF). "
+                "Do not re-read this PDF with larger max_pages."
+            )
+        return result
 
     if suffix == ".docx":
         import docx

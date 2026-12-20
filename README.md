@@ -14,21 +14,33 @@ lms load ornith-1.5-9b --gpu max -c 32768 --identifier ornith-1.5-9b -y
 ```
 *(Or load `nemotron-3.5-bolt-e4b-artemis` for ultra-fast responses + vision, or `google/gemma-4-12b-qat` for vision with higher accuracy.)*
 
-### 2. Run `local-agent` safely against `./sandbox`
+### 2. Run in your Browser (Localhost Web UI — Recommended)
+
+Launch the loopback-only (`127.0.0.1`) web UI with live streaming progress, elapsed timer, recipe buttons, model selector, and inline batch-approval checkboxes:
 
 ```powershell
-# Interactive mode (multi-turn memory, single batch approval table, reversible --undo)
-uv run local-agent --model ornith-1.5-9b --no-think
+# Launch and open http://127.0.0.1:8765 automatically
+uv run --no-sync local-agent --web --root "$env:USERPROFILE\Downloads"
+
+# Or run the module directly (avoids OneDrive .venv lock warnings)
+.\.venv\Scripts\python.exe -m local_agent.web --port 8765 --root "$env:USERPROFILE\Downloads"
+```
+
+### 3. Or Run in PowerShell CLI (with Live Progress Spinner)
+
+```powershell
+# Interactive mode (multi-turn memory, live spinner, single batch approval table, reversible --undo)
+uv run --no-sync local-agent --model ornith-1.5-9b --no-think
 
 # Dry-run planning mode (never writes to disk)
-uv run local-agent --model ornith-1.5-9b --dry-run --no-think "Audit the sandbox folder, find duplicates, and plan how to organize it."
+uv run --no-sync local-agent --model ornith-1.5-9b --dry-run --no-think "Audit the sandbox folder, find duplicates, and plan how to organize it."
 
 # Reset the sample sandbox folder anytime
-uv run local-agent --seed-sandbox
+uv run --no-sync local-agent --seed-sandbox
 
 # Preview or revert the most recent executed run
-uv run local-agent --undo --dry-run
-uv run local-agent --undo
+uv run --no-sync local-agent --undo --dry-run
+uv run --no-sync local-agent --undo
 ```
 
 **Interactive REPL commands:**

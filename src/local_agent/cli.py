@@ -187,9 +187,40 @@ def main() -> None:
         default=None,
         help="Optional custom directory for Markdown recipe playbooks.",
     )
+    parser.add_argument(
+        "--web",
+        action="store_true",
+        help="Launch the localhost browser UI (http://127.0.0.1:8765) instead of the terminal REPL.",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="Port for --web localhost server (default: 8765).",
+    )
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="With --web, do not auto-open the browser tab.",
+    )
     args = parser.parse_args()
 
     recipes_dir = Path(args.recipes_dir).expanduser().resolve() if args.recipes_dir else None
+    if args.web:
+        from .web import run_web_server
+
+        web_roots = [Path(r) for r in args.root] if args.root else [Path.cwd() / "sandbox"]
+        run_web_server(
+            port=args.port,
+            base_url=args.base_url,
+            model=args.model if args.model != "local-model" else "ornith-1.5-9b",
+            roots=web_roots,
+            dry_run=args.dry_run,
+            no_think=True if args.no_think else True,
+            open_browser=not args.no_browser,
+            recipes_dir=recipes_dir,
+        )
+        return
     if args.list_recipes:
         recs = list_recipes(recipes_dir)
         if not recs:
@@ -227,9 +258,63 @@ def main() -> None:
     agent = LocalAgent(cfg, batch_approval_callback=_confirm_batch)
 
     def run_once(text: str, *, keep_history: bool = False) -> None:
+        status_ctx = console.status("[cyan]Starting local model...[/cyan]", spinner="dots")
+        status_active = False
+
+        def _stop_status() -> None:
+            nonlocal status_active
+            if status_active:
+                status_ctx.stop()
+                status_active = False
+
+        def _start_status(msg: str) -> None:
+            nonlocal status_active
+            status_ctx.update(msg)
+            if not status_active:
+                status_ctx.start()
+                status_active = True
+
+        def cli_batch_approval(calls: list[tuple[str, dict[str, Any]]]) -> list[bool]:
+            _stop_status()
+            return _confirm_batch(calls)
+
+        agent.batch_approval_callback = cli_batch_approval
+        chunk_count = 0
+
+        def on_event(ev: dict[str, Any]) -> None:
+            nonlocal chunk_count
+            etype = ev.get("type")
+            step = ev.get("step", 0)
+            if etype == "step_start":
+                chunk_count = 0
+                _start_status(f"[cyan]Step {step}: querying {ev.get('model')}...[/cyan]")
+            elif etype == "token":
+                chunk_count += 1
+                kind = ev.get("kind")
+                if chunk_count == 1 or chunk_count % 12 == 0:
+                    if kind == "thinking":
+                        _start_status(f"[cyan]Step {step}: thinking ({chunk_count} chunks)...[/cyan]")
+                    elif kind == "tool_call":
+                        _start_status(f"[cyan]Step {step}: preparing tool call ({ev.get('text')})...[/cyan]")
+                    else:
+                        _start_status(f"[cyan]Step {step}: generating response ({chunk_count} chunks)...[/cyan]")
+            elif etype == "llm_done":
+                _stop_status()
+                console.print(
+                    f"  [dim]step {step} LLM: {ev.get('latency_s')}s "
+                    f"({ev.get('gen_tok_per_s')} tok/s, {ev.get('tool_call_count')} tool calls)[/dim]"
+                )
+            elif etype == "tool_start":
+                _start_status(f"[yellow]Step {step}: running {ev.get('tool')}...[/yellow]")
+            elif etype == "tool_end":
+                _stop_status()
+                tag = "[green]OK[/green]" if ev.get("ok") else "[red]ERR[/red]"
+                console.print(f"  step {step} {tag} {ev.get('tool')}({ev.get('arguments')})")
+
         try:
-            res = agent.run(text, keep_history=keep_history)
+            res = agent.run(text, keep_history=keep_history, on_event=on_event)
         except Exception as exc:
+            _stop_status()
             resp = getattr(exc, "response", None)
             detail = getattr(resp, "text", None) or str(exc)
             console.print(
@@ -240,9 +325,9 @@ def main() -> None:
                 )
             )
             return
-        for tc in res.tool_calls:
-            tag = "[green]OK[/green]" if tc.ok else "[red]ERR[/red]"
-            console.print(f"  step {tc.step} {tag} {tc.tool_name}({tc.arguments})")
+        finally:
+            _stop_status()
+
         undo_hint = (
             "  |  undo ready (`/undo`)" if res.recorded_mutations > 0 else ""
         )

@@ -377,3 +377,89 @@ def test_recipes_discovery_and_loading(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         load_recipe("does-not-exist")
+
+
+def test_web_bridge_auth_and_sse_streaming_with_approval(tmp_path: Path) -> None:
+    import json
+    import threading
+    from fastapi.testclient import TestClient
+    from local_agent.client import ParsedToolCall, TurnResponse
+    from local_agent.config import AgentConfig
+    from local_agent.web import create_app, run_web_server
+
+    sandbox = seed_sandbox(tmp_path / "sandbox", reset=True)
+    cfg = AgentConfig(
+        allowed_roots=[sandbox],
+        history_file=tmp_path / "hist.json",
+        enable_windows_tools=False,
+        enable_thinking=False,
+    )
+    app, state = create_app(cfg)
+
+    # Loopback safety guard
+    with pytest.raises(ValueError):
+        run_web_server(host="0.0.0.0", port=8765, open_browser=False)
+
+    # Mock LLM turns: create_dir('finance') -> wait for browser approval -> final text
+    turns = iter(
+        [
+            TurnResponse(
+                content="",
+                thinking="",
+                tool_calls=[
+                    ParsedToolCall(id="w1", name="create_dir", arguments={"path": "finance"})
+                ],
+                latency_s=0.1,
+                gen_tok_per_s=20.0,
+            ),
+            TurnResponse(
+                content="Created finance folder.",
+                thinking="",
+                latency_s=0.1,
+                gen_tok_per_s=20.0,
+            ),
+        ]
+    )
+    state.agent.llm.chat = lambda messages, tools=None, on_token=None: next(turns)  # type: ignore[method-assign]
+
+    client = TestClient(app)
+
+    # HTML serves injected token
+    r_index = client.get("/")
+    assert r_index.status_code == 200
+    assert state.token in r_index.text
+
+    # Missing token blocked on mutating endpoints
+    assert client.post("/api/clear").status_code == 403
+
+    # Valid token accepted
+    hdrs = {"X-Local-Agent-Token": state.token}
+    assert client.post("/api/clear", headers=hdrs).status_code == 200
+
+    # Stream SSE chat and resolve approval asynchronously
+    events: list[dict] = []
+    with client.stream(
+        "POST", "/api/chat/stream", headers=hdrs, json={"prompt": "Make finance folder"}
+    ) as resp:
+        assert resp.status_code == 200
+        for line in resp.iter_lines():
+            if not line.startswith("data: "):
+                continue
+            ev = json.loads(line[6:])
+            events.append(ev)
+            if ev["type"] == "approval_request":
+                aid = ev["approval_id"]
+                # Approve from background thread so stream doesn't block
+                threading.Thread(
+                    target=lambda a=aid: client.post(
+                        f"/api/approve/{a}", headers=hdrs, json={"decisions": [True]}
+                    ),
+                    daemon=True,
+                ).start()
+
+    types = [e["type"] for e in events]
+    assert "step_start" in types
+    assert "approval_request" in types
+    assert "tool_end" in types
+    assert "done" in types
+    assert (sandbox / "finance").is_dir()

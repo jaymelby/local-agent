@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>local-agent — Local File &amp; Desktop Assistant</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel-2: #1c222b;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --accent-dim: rgba(88,166,255,0.14);
+    --green: #3fb950;
+    --yellow: #d29922;
+    --red: #f85149;
+    --radius: 10px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    height: 100vh;
+    display: grid;
+    grid-template-columns: 310px 1fr;
+    overflow: hidden;
+  }
+  aside {
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    padding: 18px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow-y: auto;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .brand h1 {
+    font-size: 16px;
+    margin: 0;
+    letter-spacing: 0.2px;
+  }
+  .badge {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--accent-dim);
+    color: var(--accent);
+    border: 1px solid rgba(88,166,255,0.3);
+  }
+  .section-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    color: var(--muted);
+    margin-bottom: 6px;
+    display: block;
+  }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  input[type="text"], select {
+    width: 100%;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 10px;
+    font-size: 13px;
+    outline: none;
+  }
+  input[type="text"]:focus, select:focus { border-color: var(--accent); }
+  .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .pill {
+    font-size: 11px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .pill:hover { color: var(--text); border-color: var(--accent); }
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 13px;
+  }
+  .btn {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 12px;
+    font-size: 13px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn-primary {
+    background: #1f6feb;
+    border-color: #388bfd;
+    color: #fff;
+    text-align: center;
+    font-weight: 600;
+  }
+  .btn-primary:hover { background: #388bfd; }
+  .btn-primary:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-danger { border-color: rgba(248,81,73,0.45); color: #ff7b72; text-align: center; }
+  .btn-success { background: #238636; border-color: #2ea043; color: #fff; text-align: center; font-weight: 600; }
+  .recipe-list { display: flex; flex-direction: column; gap: 6px; }
+  .recipe-btn { display: flex; flex-direction: column; gap: 2px; }
+  .recipe-btn strong { font-size: 12.5px; color: var(--accent); }
+  .recipe-btn span { font-size: 11.5px; color: var(--muted); }
+  main {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+  .status-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+    font-size: 13px;
+    min-height: 44px;
+  }
+  .status-left { display: flex; align-items: center; gap: 10px; }
+  .dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--green);
+    flex-shrink: 0;
+  }
+  .dot.busy {
+    background: var(--yellow);
+    animation: pulse 1.1s infinite ease-in-out;
+  }
+  @keyframes pulse {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.45); opacity: 0.45; }
+  }
+  .chat-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .msg {
+    max-width: 920px;
+    width: 100%;
+    margin: 0 auto;
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    line-height: 1.55;
+    font-size: 14px;
+  }
+  .msg.user {
+    background: rgba(31,111,235,0.16);
+    border: 1px solid rgba(88,166,255,0.3);
+  }
+  .msg.assistant {
+    background: var(--panel);
+    border: 1px solid var(--border);
+  }
+  .msg-header {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  .activity {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    font-family: var(--mono);
+    font-size: 12px;
+    max-height: 220px;
+    overflow-y: auto;
+  }
+  .act-line { padding: 2px 0; white-space: pre-wrap; word-break: break-word; }
+  .act-ok { color: var(--green); }
+  .act-err { color: var(--red); }
+  .act-info { color: var(--accent); }
+  .act-muted { color: var(--muted); }
+  .answer-body { white-space: pre-wrap; word-break: break-word; }
+  .approval-card {
+    background: rgba(210,153,34,0.1);
+    border: 1px solid rgba(210,153,34,0.55);
+    border-radius: 9px;
+    padding: 12px 14px;
+    margin: 10px 0;
+  }
+  .approval-card h3 {
+    margin: 0 0 8px 0;
+    font-size: 13.5px;
+    color: #e3b341;
+  }
+  .approval-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    margin-bottom: 10px;
+    font-family: var(--mono);
+  }
+  .approval-table th, .approval-table td {
+    text-align: left;
+    padding: 5px 6px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  .approval-actions { display: flex; gap: 8px; }
+  .composer {
+    border-top: 1px solid var(--border);
+    background: var(--panel);
+    padding: 14px 24px;
+  }
+  .composer-inner {
+    max-width: 920px;
+    margin: 0 auto;
+    display: flex;
+    gap: 10px;
+  }
+  textarea {
+    flex: 1;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-family: var(--sans);
+    font-size: 14px;
+    resize: none;
+    min-height: 46px;
+    max-height: 150px;
+    outline: none;
+  }
+  textarea:focus { border-color: var(--accent); }
+  .footer-note { font-size: 11px; color: var(--muted); margin-top: auto; padding-top: 8px; }
+</style>
+</head>
+<body>
+  <aside>
+    <div class="brand">
+      <h1>local-agent</h1>
+      <span class="badge">127.0.0.1 only</span>
+    </div>
+
+    <div class="field">
+      <label class="section-label">Server Base URL</label>
+      <input type="text" id="baseUrl" />
+      <div class="pill-row">
+        <button class="pill" onclick="setUrl('http://127.0.0.1:1234/v1')">LM Studio</button>
+        <button class="pill" onclick="setUrl('http://127.0.0.1:11434/v1')">Ollama</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="section-label">Model</label>
+      <select id="modelSelect"></select>
+      <input type="text" id="modelCustom" placeholder="Or type custom model ID..." />
+    </div>
+
+    <div class="field">
+      <label class="section-label">Allowed Folder (Sandbox Root)</label>
+      <input type="text" id="rootInput" />
+      <div class="pill-row" id="rootPresets"></div>
+    </div>
+
+    <div class="toggle-row">
+      <span>Thinking mode</span>
+      <input type="checkbox" id="thinkingToggle" />
+    </div>
+
+    <div class="toggle-row">
+      <span>Dry-run (plan only)</span>
+      <input type="checkbox" id="dryRunToggle" />
+    </div>
+
+    <button class="btn btn-primary" onclick="applyConfig()">Apply Settings</button>
+
+    <div>
+      <span class="section-label">Recipes</span>
+      <div class="recipe-list" id="recipeList"></div>
+    </div>
+
+    <div style="display:flex; gap:8px;">
+      <button class="btn" style="flex:1; text-align:center;" onclick="clearChat()">Clear Chat</button>
+      <button class="btn btn-danger" style="flex:1;" id="undoBtn" onclick="undoLast()">Undo Run</button>
+    </div>
+
+    <div class="footer-note" id="undoInfo">No recorded runs yet.</div>
+  </aside>
+
+  <main>
+    <div class="status-bar">
+      <div class="status-left">
+        <span class="dot" id="statusDot"></span>
+        <span id="statusText">Idle — ready</span>
+      </div>
+      <div style="color:var(--muted); font-family:var(--mono); font-size:12px;" id="statusMeta"></div>
+    </div>
+
+    <div class="chat-scroll" id="chatScroll">
+      <div class="msg assistant">
+        <div class="msg-header"><span>local-agent</span><span>ready</span></div>
+        <div class="answer-body">Pick a folder and model on the left, click a <strong>Recipe</strong>, or type any file-management or Windows inspection request below. Live step progress, streaming tokens, and batch-approval tables appear right here in real time.</div>
+      </div>
+    </div>
+
+    <div class="composer">
+      <div class="composer-inner">
+        <textarea id="promptInput" rows="2" placeholder="Ask local-agent to inspect, organize, summarize PDFs/CSVs, or clean your clipboard... (Enter to send, Shift+Enter for newline)"></textarea>
+        <button class="btn btn-primary" id="sendBtn" style="padding:0 20px;" onclick="sendMessage()">Send</button>
+      </div>
+    </div>
+  </main>
+
+<script>
+const TOKEN = "__LOCAL_AGENT_TOKEN__";
+let busy = false;
+let timerHandle = null;
+let runStartMs = 0;
+
+function headers() {
+  return { "Content-Type": "application/json", "X-Local-Agent-Token": TOKEN };
+}
+
+function setStatus(text, isBusy = false, meta = "") {
+  document.getElementById("statusText").textContent = text;
+  const dot = document.getElementById("statusDot");
+  dot.classList.toggle("busy", isBusy);
+  if (meta !== null) document.getElementById("statusMeta").textContent = meta;
+  document.getElementById("sendBtn").disabled = isBusy;
+  busy = isBusy;
+  if (isBusy && !timerHandle) {
+    runStartMs = Date.now();
+    timerHandle = setInterval(() => {
+      const s = ((Date.now() - runStartMs) / 1000).toFixed(1);
+      document.getElementById("statusMeta").textContent = `elapsed ${s}s`;
+    }, 200);
+  } else if (!isBusy && timerHandle) {
+    clearInterval(timerHandle);
+    timerHandle = null;
+  }
+}
+
+function setUrl(u) {
+  document.getElementById("baseUrl").value = u;
+}
+
+function renderState(st) {
+  document.getElementById("baseUrl").value = st.base_url || "";
+  document.getElementById("rootInput").value = (st.allowed_roots || [])[0] || "";
+  document.getElementById("thinkingToggle").checked = st.enable_thinking === true;
+  document.getElementById("dryRunToggle").checked = Boolean(st.dry_run);
+
+  const sel = document.getElementById("modelSelect");
+  sel.innerHTML = "";
+  const models = st.available_models && st.available_models.length ? st.available_models : [st.model];
+  const seen = new Set();
+  for (const m of [st.model, ...models]) {
+    if (!m || seen.has(m)) continue;
+    seen.add(m);
+    const opt = document.createElement("option");
+    opt.value = m;
+    opt.textContent = m;
+    if (m === st.model) opt.selected = true;
+    sel.appendChild(opt);
+  }
+  document.getElementById("modelCustom").value = "";
+
+  const presetsEl = document.getElementById("rootPresets");
+  presetsEl.innerHTML = "";
+  for (const p of (st.root_presets || [])) {
+    const b = document.createElement("button");
+    b.className = "pill";
+    b.textContent = p.label;
+    b.onclick = () => { document.getElementById("rootInput").value = p.path; applyConfig(); };
+    presetsEl.appendChild(b);
+  }
+
+  const recEl = document.getElementById("recipeList");
+  recEl.innerHTML = "";
+  for (const r of (st.recipes || [])) {
+    const b = document.createElement("button");
+    b.className = "btn recipe-btn";
+    b.innerHTML = `<strong>${escapeHtml(r.name)}</strong><span>${escapeHtml(r.title)}</span>`;
+    b.onclick = () => runRecipe(r.name);
+    recEl.appendChild(b);
+  }
+
+  const undoInfo = document.getElementById("undoInfo");
+  if (st.last_undo) {
+    undoInfo.textContent = `Last run: ${st.last_undo.op_count} ops (${st.last_undo.timestamp})`;
+    document.getElementById("undoBtn").disabled = false;
+  } else {
+    undoInfo.textContent = "No recorded runs yet.";
+    document.getElementById("undoBtn").disabled = true;
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+}
+
+async function loadState() {
+  const r = await fetch("/api/state");
+  const st = await r.json();
+  renderState(st);
+}
+
+async function applyConfig() {
+  const custom = document.getElementById("modelCustom").value.trim();
+  const model = custom || document.getElementById("modelSelect").value;
+  const payload = {
+    base_url: document.getElementById("baseUrl").value.trim(),
+    model,
+    allowed_roots: [document.getElementById("rootInput").value.trim()],
+    dry_run: document.getElementById("dryRunToggle").checked,
+    enable_thinking: document.getElementById("thinkingToggle").checked,
+  };
+  const r = await fetch("/api/config", { method: "POST", headers: headers(), body: JSON.stringify(payload) });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({ detail: r.statusText }));
+    setStatus("Config error: " + (e.detail || r.statusText), false);
+    return;
+  }
+  renderState(await r.json());
+  setStatus("Settings applied — ready", false, model);
+}
+
+async function clearChat() {
+  await fetch("/api/clear", { method: "POST", headers: headers() });
+  document.getElementById("chatScroll").innerHTML = "";
+  setStatus("Conversation cleared", false, "");
+}
+
+async function undoLast() {
+  if (busy) return;
+  if (!confirm("Revert the most recent recorded file-management run?")) return;
+  const r = await fetch("/api/undo", { method: "POST", headers: headers(), body: JSON.stringify({ dry_run: false }) });
+  const data = await r.json();
+  if (data.state) renderState(data.state);
+  const lines = [`Undo ${data.ok ? "complete" : "failed"}: ${(data.reverted || []).length} step(s) reverted.`];
+  for (const w of (data.warnings || [])) lines.push("Warning: " + w);
+  appendSimpleAssistant("Undo", lines.join("\n"));
+}
+
+function appendSimpleAssistant(meta, text) {
+  const scroll = document.getElementById("chatScroll");
+  const el = document.createElement("div");
+  el.className = "msg assistant";
+  el.innerHTML = `<div class="msg-header"><span>local-agent</span><span>${escapeHtml(meta)}</span></div><div class="answer-body">${escapeHtml(text)}</div>`;
+  scroll.appendChild(el);
+  scroll.scrollTop = scroll.scrollHeight;
+}
+
+function formatAction(tool, args) {
+  if (tool === "move_or_rename") return `${args.source || ""}  ->  ${args.destination || ""}`;
+  if (tool === "create_dir") return `${args.path || ""}  (new folder)`;
+  if (tool === "trash_file") return `${args.path || ""}  (Recycle Bin)`;
+  if (tool === "write_text_file") return `${args.path || ""}  (${(args.content || "").length} chars)`;
+  if (tool === "write_clipboard") return `Windows clipboard (${(args.text || "").length} chars)`;
+  if (tool === "open_path") return `${args.path || ""}  (${args.reveal_in_explorer ? "Explorer" : "default app"})`;
+  return JSON.stringify(args);
+}
+
+async function runRecipe(name) {
+  const extra = document.getElementById("promptInput").value.trim();
+  document.getElementById("promptInput").value = "";
+  await startStream({ prompt: extra, recipe: name }, extra ? `/run ${name} — ${extra}` : `/run ${name}`);
+}
+
+async function sendMessage() {
+  const text = document.getElementById("promptInput").value.trim();
+  if (!text || busy) return;
+  document.getElementById("promptInput").value = "";
+  await startStream({ prompt: text }, text);
+}
+
+async function startStream(payload, displayPrompt) {
+  if (busy) return;
+  const scroll = document.getElementById("chatScroll");
+
+  const userEl = document.createElement("div");
+  userEl.className = "msg user";
+  userEl.innerHTML = `<div class="msg-header"><span>You</span><span>${new Date().toLocaleTimeString()}</span></div><div class="answer-body">${escapeHtml(displayPrompt)}</div>`;
+  scroll.appendChild(userEl);
+
+  const botEl = document.createElement("div");
+  botEl.className = "msg assistant";
+  botEl.innerHTML = `
+    <div class="msg-header"><span>local-agent</span><span class="bot-meta">running...</span></div>
+    <div class="activity"></div>
+    <div class="approval-slot"></div>
+    <div class="answer-body"></div>
+  `;
+  scroll.appendChild(botEl);
+  scroll.scrollTop = scroll.scrollHeight;
+
+  const actEl = botEl.querySelector(".activity");
+  const appSlot = botEl.querySelector(".approval-slot");
+  const ansEl = botEl.querySelector(".answer-body");
+  const metaEl = botEl.querySelector(".bot-meta");
+
+  function logAct(text, cls = "act-muted") {
+    const line = document.createElement("div");
+    line.className = "act-line " + cls;
+    line.textContent = text;
+    actEl.appendChild(line);
+    actEl.scrollTop = actEl.scrollHeight;
+    scroll.scrollTop = scroll.scrollHeight;
+  }
+
+  let streamedContent = "";
+  let thinkingTokens = 0;
+  let contentTokens = 0;
+
+  setStatus("Starting model...", true);
+  try {
+    const resp = await fetch("/api/chat/stream", {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+      throw new Error(err.detail || resp.statusText);
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const frames = buf.split("\n\n");
+      buf = frames.pop() || "";
+
+      for (const frame of frames) {
+        if (!frame.startsWith("data: ")) continue;
+        const ev = JSON.parse(frame.slice(6));
+
+        if (ev.type === "info") {
+          logAct(ev.message, "act-info");
+        } else if (ev.type === "step_start") {
+          streamedContent = "";
+          thinkingTokens = 0;
+          contentTokens = 0;
+          setStatus(`Step ${ev.step}: waiting for ${ev.model}...`, true);
+          logAct(`• Step ${ev.step}: querying ${ev.model}...`, "act-info");
+        } else if (ev.type === "token") {
+          if (ev.kind === "thinking") {
+            thinkingTokens++;
+            if (thinkingTokens % 8 === 1) {
+              setStatus(`Step ${ev.step}: thinking (${thinkingTokens} chunks)...`, true);
+            }
+          } else if (ev.kind === "tool_call") {
+            setStatus(`Step ${ev.step}: preparing tool call (${ev.text})...`, true);
+          } else if (ev.kind === "content") {
+            contentTokens++;
+            streamedContent += ev.text;
+            ansEl.textContent = streamedContent;
+            scroll.scrollTop = scroll.scrollHeight;
+            if (contentTokens % 6 === 1) {
+              setStatus(`Step ${ev.step}: streaming response...`, true);
+            }
+          }
+        } else if (ev.type === "llm_done") {
+          logAct(`  ↳ LLM replied in ${ev.latency_s}s (${ev.gen_tok_per_s} tok/s, ${ev.tool_call_count} tool call${ev.tool_call_count === 1 ? "" : "s"})`, "act-muted");
+        } else if (ev.type === "tool_start") {
+          setStatus(`Step ${ev.step}: running ${ev.tool}...`, true);
+        } else if (ev.type === "tool_end") {
+          const tag = ev.ok ? "OK" : "ERR";
+          logAct(`  [${tag}] ${ev.tool}(${JSON.stringify(ev.arguments)})`, ev.ok ? "act-ok" : "act-err");
+        } else if (ev.type === "approval_request") {
+          setStatus(`Waiting for your approval (${ev.actions.length} action${ev.actions.length === 1 ? "" : "s"})...`, true);
+          renderApprovalCard(appSlot, ev, logAct);
+          scroll.scrollTop = scroll.scrollHeight;
+        } else if (ev.type === "done") {
+          ansEl.textContent = ev.final_answer;
+          const summary = `${ev.steps} steps · ${ev.latency_s}s · ${ev.avg_tok_per_s} tok/s · ${ev.tool_call_count} tool calls`;
+          metaEl.textContent = summary;
+          setStatus("Idle — ready", false, summary);
+          if (ev.state) renderState(ev.state);
+        } else if (ev.type === "error") {
+          logAct("ERROR: " + ev.message, "act-err");
+          ansEl.textContent = "Error: " + ev.message;
+          metaEl.textContent = "error";
+          setStatus("Error — ready", false);
+        }
+      }
+    }
+  } catch (err) {
+    logAct("ERROR: " + err.message, "act-err");
+    ansEl.textContent = "Error: " + err.message;
+    setStatus("Error — ready", false);
+  }
+}
+
+function renderApprovalCard(slot, ev, logAct) {
+  const card = document.createElement("div");
+  card.className = "approval-card";
+  let rows = "";
+  for (const a of ev.actions) {
+    rows += `<tr>
+      <td><input type="checkbox" class="appr-chk" data-idx="${a.index}" checked /></td>
+      <td>${escapeHtml(a.tool)}</td>
+      <td>${escapeHtml(formatAction(a.tool, a.arguments))}</td>
+    </tr>`;
+  }
+  card.innerHTML = `
+    <h3>Approval Required (${ev.actions.length} action${ev.actions.length === 1 ? "" : "s"})</h3>
+    <table class="approval-table">
+      <thead><tr><th></th><th>Tool</th><th>Action</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <div class="approval-actions">
+      <button class="btn btn-success btn-all">Approve All</button>
+      <button class="btn btn-primary btn-sel">Approve Checked</button>
+      <button class="btn btn-danger btn-no">Cancel All</button>
+    </div>
+  `;
+  async function submit(decisions, label) {
+    card.querySelectorAll("button, input").forEach(x => x.disabled = true);
+    await fetch(`/api/approve/${ev.approval_id}`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ decisions }),
+    });
+    logAct(`  ✓ Approval submitted: ${label}`, "act-info");
+    card.querySelector("h3").textContent = `Approval resolved (${label})`;
+  }
+  card.querySelector(".btn-all").onclick = () => submit(ev.actions.map(() => true), "Approve All");
+  card.querySelector(".btn-no").onclick = () => submit(ev.actions.map(() => false), "Cancelled");
+  card.querySelector(".btn-sel").onclick = () => {
+    const chks = Array.from(card.querySelectorAll(".appr-chk"));
+    const dec = chks.map(c => c.checked);
+    const n = dec.filter(Boolean).length;
+    submit(dec, `${n}/${dec.length} approved`);
+  };
+  slot.appendChild(card);
+}
+
+document.getElementById("promptInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendMessage();
+  }
+});
+
+loadState();
+</script>
+</body>
+</html>
