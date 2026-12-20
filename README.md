@@ -2,7 +2,7 @@
 
 Safe local file-management and Windows desktop inspection harness + benchmark suite for local LLMs running on LM Studio (tested on Intel Core Ultra 7 258V / Arc 140V Vulkan).
 
-See [`BENCHMARK_RESULTS.md`](./BENCHMARK_RESULTS.md) for full head-to-head benchmark results across `ornith-1.5-9b`, `nemotron-3.5-bolt-e4b-artemis`, `gemma-4-12b-qat`, `qwen3.5-9b`, and `lfm2-24b-a2b`.
+See [`BENCHMARK_RESULTS.md`](./BENCHMARK_RESULTS.md) for full head-to-head benchmark results across `ornith-1.5-9b`, `nemotron-3.5-bolt-e4b-artemis`, `gemma-4-12b-qat`, `qwen3.5-9b`, and `lfm2-24b-a2b`, and [`BACKLOG.md`](./BACKLOG.md) for planned future upgrades.
 
 ---
 
