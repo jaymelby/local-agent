@@ -138,8 +138,9 @@ class FilesystemTools:
             ToolSpec(
                 name="read_document",
                 description=(
-                    "Extract readable text and tables from PDF (.pdf), Word (.docx), Excel (.xlsx), "
-                    "PowerPoint (.pptx), or text files inside the allowed directories."
+                    "Extract readable text and tables from PDF (.pdf, with automatic offline OCR for scanned pages), "
+                    "Word (.docx), Excel (.xlsx), PowerPoint (.pptx), images (.png/.jpg/.webp via offline OCR), "
+                    "or text files inside the allowed directories."
                 ),
                 parameters={
                     "type": "object",
@@ -687,7 +688,9 @@ class FilesystemTools:
                 if ext in _SEARCHABLE_TEXT_EXTS:
                     text = p.read_bytes()[:65_536].decode("utf-8", errors="replace")
                 else:
-                    text = extract_document_text(p, max_chars=20_000, max_pages=10).get("content", "")
+                    text = extract_document_text(
+                        p, max_chars=20_000, max_pages=5, ocr_fallback=True
+                    ).get("content", "")
             except Exception:
                 continue
 

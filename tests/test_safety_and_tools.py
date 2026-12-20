@@ -716,3 +716,47 @@ def test_compare_directories_and_copy_missing_files_multi_root(tmp_path: Path) -
     assert (backup / "BookNew2" / "part1.mp3").read_bytes() == b"NEW_DATA_2"
     assert (backup / "BookDiff" / "audio.m4b").read_bytes() == b"OLD"
     assert (backup / "BackupOnly" / "old.mp3").read_bytes() == b"KEEP_ME"
+
+
+def test_scanned_pdf_and_image_offline_ocr(tmp_path: Path) -> None:
+    from PIL import Image, ImageDraw, ImageFont
+
+    sandbox = tmp_path / "sandbox"
+    sandbox.mkdir()
+
+    # Render a clean synthetic scanned receipt image (and save as image-only PDF with zero text layer)
+    img = Image.new("RGB", (900, 260), color="white")
+    draw = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("arial.ttf", 44)
+    except Exception:
+        font = ImageFont.load_default(size=44)
+    draw.text((40, 40), "ACME HARDWARE RECEIPT", fill="black", font=font)
+    draw.text((40, 120), "DATE 2026-05-12  TOTAL 49.95", fill="black", font=font)
+
+    png_path = sandbox / "receipt_scan.png"
+    pdf_path = sandbox / "receipt_scan.pdf"
+    img.save(png_path, format="PNG")
+    img.save(pdf_path, format="PDF")
+
+    guard = PathGuard([sandbox])
+    tools = FilesystemTools(guard, dry_run=False)
+
+    # 1. Image OCR
+    r_img = tools.read_document({"path": "receipt_scan.png"})
+    assert r_img["format"] == "image_ocr"
+    assert r_img["ocr_used"] is True
+    assert "ACME" in r_img["content"].upper()
+    assert "49.95" in r_img["content"]
+
+    # 2. Image-only scanned PDF triggers automatic OCR fallback
+    r_pdf = tools.read_document({"path": "receipt_scan.pdf"})
+    assert r_pdf["format"] == "pdf"
+    assert r_pdf["ocr_used"] is True
+    assert r_pdf["ocr_pages"] == [1]
+    assert "ACME" in r_pdf["content"].upper()
+    assert "49.95" in r_pdf["content"]
+
+    # 3. search_in_files also finds text inside the scanned PDF
+    sr = tools.search_in_files({"query": "HARDWARE", "path": "."})
+    assert any(m["path"] == "receipt_scan.pdf" for m in sr["matches"])
