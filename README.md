@@ -46,6 +46,39 @@ uv run local-agent --model ornith-1.5-9b --no-think --root "$env:USERPROFILE\Dow
 
 ---
 
+## Using with Microsoft Foundry Local (No Hugging Face Needed)
+
+If you use **Microsoft Foundry Local** (e.g., on an enterprise/work laptop with Intel OpenVINO, DirectML, CUDA, or QNN NPU acceleration), `local-agent` works out of the box against Foundry Local's OpenAI-compatible `/v1` server.
+
+### Recommended Foundry Local Catalog Models
+- **`Qwen3.5 9B`** *(top pick)* — same base architecture as `Ornith-1.5-9B`; scored 4/4 (12/12 file org, batched tool calls) in our local benchmark.
+- **`Qwen2.5 7B / 14B Instruct`** or **`Qwen2.5 Coder 7B`** — verified native OpenAI-style tool calling.
+- **`Phi-4 Mini Instruct`** (~4.6 GB) — lightweight fallback with native tool-calling support.
+- **`Gemma 4 E2B (IT)`** — ultra-light multimodal option for basic image reading.
+
+### Run Against Foundry Local
+```powershell
+# 1. Inspect available models and verify tool-calling support
+foundry model list
+foundry model info qwen3.5-9b
+
+# 2. Load a model and check the active local server URL & exact loaded model ID
+foundry model load qwen3.5-9b
+foundry service status         # e.g. http://127.0.0.1:56009
+foundry model list --loaded    # copy the exact loaded model ID
+
+# 3. Point local-agent at Foundry Local
+uv run local-agent `
+  --base-url "http://127.0.0.1:<PORT>/v1" `
+  --model "<exact-loaded-model-id>" `
+  --no-think `
+  --root "$env:USERPROFILE\Downloads"
+```
+
+*(Note: `local-agent` automatically falls back if a backend does not support the `reasoning_effort` parameter, so `--no-think` is safe to pass across LM Studio, Foundry Local, and Ollama.)*
+
+---
+
 ## Safety Guardrails
 
 - **Strict directory allowlist (`PathGuard`):** Every path is canonicalized and verified inside `--root` (defaults to `./sandbox`). Blocks `..` traversal, symlink escapes, Windows device paths (`\\.\`), and malformed tool-call characters (`"`, `”`, `<|`, newlines).
