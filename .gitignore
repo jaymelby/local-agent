@@ -10,7 +10,9 @@ wheels/
 # Virtual environments
 .venv/
 
-# Local runtime state, test sandbox, and raw benchmark outputs (may include local paths/window titles)
+# Local runtime state, test sandbox, profiles, semantic index, and raw benchmark outputs
 .local_agent_history.json
+.local_agent_profiles.json
+.local_agent_index.db
 benchmark_*.json
 sandbox/

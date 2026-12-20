@@ -105,6 +105,32 @@
     line-height: 1;
   }
   .root-chip button:hover { color: var(--red); }
+  .msg-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(48,54,61,0.6);
+  }
+  .profile-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: var(--accent-dim);
+    border: 1px solid rgba(88,166,255,0.35);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .profile-chip:hover { border-color: var(--accent); }
+  .profile-chip .del-x {
+    color: var(--muted);
+    font-weight: bold;
+    padding-left: 2px;
+  }
+  .profile-chip .del-x:hover { color: var(--red); }
   .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
   .pill {
     font-size: 11px;
@@ -381,6 +407,14 @@
       <span class="badge">127.0.0.1 only</span>
     </div>
 
+    <div>
+      <div class="section-head">
+        <span class="section-label" style="margin:0;">Workspaces</span>
+        <button class="btn btn-xs" onclick="saveCurrentProfile()">+ Save</button>
+      </div>
+      <div class="pill-row" id="profileList"></div>
+    </div>
+
     <div class="field">
       <label class="section-label">Server Base URL</label>
       <input type="text" id="baseUrl" />
@@ -416,6 +450,11 @@
     <div class="toggle-row">
       <span>Dry-run (plan only)</span>
       <input type="checkbox" id="dryRunToggle" />
+    </div>
+
+    <div class="toggle-row" title="Opt-in read-only Playwriter Chrome tab reader">
+      <span>Browser tools (Playwriter)</span>
+      <input type="checkbox" id="browserToggle" />
     </div>
 
     <button class="btn btn-primary" onclick="applyConfig()">Apply Settings</button>
@@ -539,6 +578,99 @@ async function discoverFoundry() {
   } else {
     setStatus(data.error || "Foundry Local not detected", false, "");
   }
+}
+
+async function saveCurrentProfile() {
+  if (serverStopped) return;
+  const name = prompt("Save current folders, model, and toggles as workspace name (e.g. NAS Audiobooks):");
+  if (!name || !name.trim()) return;
+  await applyConfig();
+  const r = await fetch("/api/profiles", {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ name: name.trim() }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({ detail: r.statusText }));
+    setStatus("Save workspace error: " + (e.detail || r.statusText), false);
+    return;
+  }
+  const data = await r.json();
+  if (data.state) renderState(data.state);
+  setStatus(`Saved workspace '${name.trim()}'`, false, "");
+}
+
+async function applyProfile(name) {
+  if (busy || serverStopped) return;
+  const r = await fetch(`/api/profiles/${encodeURIComponent(name)}/apply`, {
+    method: "POST",
+    headers: headers(),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({ detail: r.statusText }));
+    setStatus("Load workspace error: " + (e.detail || r.statusText), false);
+    return;
+  }
+  const data = await r.json();
+  if (data.state) renderState(data.state);
+  setStatus(`Loaded workspace '${name}'`, false, data.state?.model || "");
+}
+
+async function deleteProfile(name) {
+  if (serverStopped) return;
+  if (!confirm(`Delete saved workspace '${name}'?`)) return;
+  const r = await fetch(`/api/profiles/${encodeURIComponent(name)}`, {
+    method: "DELETE",
+    headers: headers(),
+  });
+  if (r.ok) {
+    const data = await r.json();
+    if (data.state) renderState(data.state);
+    setStatus(`Deleted workspace '${name}'`, false, "");
+  }
+}
+
+function attachAnswerActions(botEl, rawText) {
+  if (!rawText || !rawText.trim()) return;
+  const bar = document.createElement("div");
+  bar.className = "msg-actions";
+
+  const copyBtn = document.createElement("button");
+  copyBtn.className = "btn btn-xs";
+  copyBtn.textContent = "Copy";
+  copyBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(rawText);
+      copyBtn.textContent = "Copied!";
+      setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
+    } catch (_) {}
+  };
+
+  const saveBtn = document.createElement("button");
+  saveBtn.className = "btn btn-xs";
+  saveBtn.textContent = "Save .md";
+  saveBtn.onclick = async () => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const fname = prompt("Save note inside primary allowed folder (notes/...):", `note_${stamp}.md`);
+    if (!fname || !fname.trim()) return;
+    const r = await fetch("/api/save-note", {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ filename: fname.trim(), content: rawText }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      setStatus("Save note error: " + (data.detail || r.statusText), false);
+      return;
+    }
+    if (data.state) renderState(data.state);
+    saveBtn.textContent = `Saved (${data.path})`;
+    setStatus(`Saved note to ${data.path}`, false, "");
+  };
+
+  bar.appendChild(copyBtn);
+  bar.appendChild(saveBtn);
+  botEl.appendChild(bar);
 }
 
 async function cancelActiveRun() {
@@ -692,6 +824,31 @@ function renderState(st) {
   document.getElementById("baseUrl").value = st.base_url || "";
   document.getElementById("thinkingToggle").checked = st.enable_thinking === true;
   document.getElementById("dryRunToggle").checked = Boolean(st.dry_run);
+  document.getElementById("browserToggle").checked = Boolean(st.enable_browser_tools);
+
+  const profEl = document.getElementById("profileList");
+  profEl.innerHTML = "";
+  const profiles = st.profiles || [];
+  if (!profiles.length) {
+    profEl.innerHTML = `<span style="font-size:11px; color:var(--muted);">No saved workspaces yet.</span>`;
+  } else {
+    for (const p of profiles) {
+      const chip = document.createElement("span");
+      chip.className = "profile-chip";
+      chip.title = `${p.model} | ${(p.allowed_roots || []).join(", ")}`;
+      const lbl = document.createElement("span");
+      lbl.textContent = p.name;
+      lbl.onclick = () => applyProfile(p.name);
+      const del = document.createElement("span");
+      del.className = "del-x";
+      del.textContent = "×";
+      del.title = "Delete workspace";
+      del.onclick = (e) => { e.stopPropagation(); deleteProfile(p.name); };
+      chip.appendChild(lbl);
+      chip.appendChild(del);
+      profEl.appendChild(chip);
+    }
+  }
 
   const sel = document.getElementById("modelSelect");
   sel.innerHTML = "";
@@ -807,6 +964,7 @@ async function applyConfig() {
     allowed_roots: activeRoots,
     dry_run: document.getElementById("dryRunToggle").checked,
     enable_thinking: document.getElementById("thinkingToggle").checked,
+    enable_browser_tools: document.getElementById("browserToggle").checked,
   };
   const r = await fetch("/api/config", { method: "POST", headers: headers(), body: JSON.stringify(payload) });
   if (!r.ok) {
@@ -1068,6 +1226,7 @@ async function startStream(payload, displayPrompt) {
         } else if (ev.type === "done") {
           ansEl.classList.add("md");
           ansEl.innerHTML = renderMarkdown(ev.final_answer);
+          attachAnswerActions(botEl, ev.final_answer);
           const tag = ev.cancelled ? "cancelled · " : "";
           const summary = `${tag}${ev.steps} steps · ${ev.latency_s}s · ${ev.avg_tok_per_s} tok/s · ${ev.tool_call_count} tool calls`;
           metaEl.textContent = summary;

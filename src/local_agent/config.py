@@ -20,6 +20,7 @@ class AgentConfig:
     auto_approve: bool = False
     enable_thinking: bool | None = None  # None = model default, False = suppress thinking, True = enable
     enable_windows_tools: bool = True
+    enable_browser_tools: bool = False
     max_read_bytes: int = 12_000
     max_list_entries: int = 120
     max_tool_output_chars: int = 6_000

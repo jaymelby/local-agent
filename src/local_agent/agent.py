@@ -9,6 +9,7 @@ from .client import LocalLLMClient, RunCancelledError, TurnResponse
 from .config import AgentConfig
 from .history import HistoryStore
 from .safety import PathGuard, SafetyError
+from .tools_browser import PlaywriterBrowserTools
 from .tools_fs import FilesystemTools, ToolSpec
 from .tools_windows import WindowsInspectTools
 
@@ -71,6 +72,7 @@ class LocalAgent:
             max_list_entries=config.max_list_entries,
         )
         self.win_tools = WindowsInspectTools(self.guard, dry_run=config.dry_run)
+        self.browser_tools = PlaywriterBrowserTools() if config.enable_browser_tools else None
         self.approval_callback = approval_callback
         self.batch_approval_callback = batch_approval_callback
         self.on_event = on_event
@@ -81,6 +83,8 @@ class LocalAgent:
         specs = list(self.fs_tools.specs())
         if config.enable_windows_tools:
             specs.extend(self.win_tools.specs())
+        if self.browser_tools is not None:
+            specs.extend(self.browser_tools.specs())
         self._tool_map: dict[str, ToolSpec] = {s.name: s for s in specs}
         self._openai_tools: list[dict[str, Any]] = [s.to_openai_tool() for s in specs]
 

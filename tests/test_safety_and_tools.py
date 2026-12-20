@@ -760,3 +760,86 @@ def test_scanned_pdf_and_image_offline_ocr(tmp_path: Path) -> None:
     # 3. search_in_files also finds text inside the scanned PDF
     sr = tools.search_in_files({"query": "HARDWARE", "path": "."})
     assert any(m["path"] == "receipt_scan.pdf" for m in sr["matches"])
+
+
+def test_workspace_profiles_save_note_and_playwriter_bridge(tmp_path: Path) -> None:
+    import json
+    from fastapi.testclient import TestClient
+    from local_agent.config import AgentConfig
+    from local_agent.tools_browser import PlaywriterBrowserTools
+    from local_agent.web import create_app
+
+    sb1 = seed_sandbox(tmp_path / "sb1", reset=True)
+    sb2 = tmp_path / "sb2"
+    sb2.mkdir()
+
+    # 1. PlaywriterBrowserTools with mocked runner (read-only tab listing + markdown reading)
+    def fake_pw_runner(args: list[str], timeout_s: int = 25) -> tuple[int, str, str]:
+        if args[:2] == ["session", "new"]:
+            return 0, "Session 99 created.", ""
+        code = args[-1]
+        if "__PW_TABS__:" in code:
+            tabs = [{"index": 0, "title": "GitHub", "url": "https://github.com/jaymelby/local-agent"}]
+            return 0, f"Console output:\n[log] __PW_TABS__:{json.dumps(tabs)}\n", ""
+        if "__PW_PAGE__:" in code:
+            page = {
+                "found": True,
+                "title": "GitHub",
+                "url": "https://github.com/jaymelby/local-agent",
+                "truncated": False,
+                "content": "# local-agent\nSafe local assistant.",
+            }
+            return 0, f"Console output:\n[log] __PW_PAGE__:{json.dumps(page)}\n", ""
+        return 1, "", "unexpected"
+
+    pw = PlaywriterBrowserTools(runner=fake_pw_runner)
+    tlist = pw.list_browser_tabs({})
+    assert tlist["connected"] is True
+    assert tlist["count"] == 1
+    tread = pw.read_browser_tab({"match": "github.com"})
+    assert tread["found"] is True
+    assert "Safe local assistant" in tread["content"]
+
+    # 2. Web API: workspace profiles + browser tools opt-in toggle + 1-click Save .md
+    cfg = AgentConfig(
+        allowed_roots=[sb1],
+        history_file=tmp_path / "hist.json",
+        enable_windows_tools=False,
+        enable_browser_tools=False,
+    )
+    app, state = create_app(cfg, profiles_file=tmp_path / "profiles.json")
+    assert "list_browser_tabs" not in state.agent._tool_map
+
+    client = TestClient(app)
+    hdrs = {"X-Local-Agent-Token": state.token}
+
+    # Enable browser tools & add second root, then save as profile
+    r_cfg = client.post(
+        "/api/config",
+        headers=hdrs,
+        json={"allowed_roots": [str(sb1), str(sb2)], "enable_browser_tools": True},
+    )
+    assert r_cfg.status_code == 200
+    assert "list_browser_tabs" in state.agent._tool_map
+
+    r_save = client.post("/api/profiles", headers=hdrs, json={"name": "Dual Sync"})
+    assert r_save.status_code == 200
+    assert any(p["name"] == "Dual Sync" for p in r_save.json()["state"]["profiles"])
+
+    # Switch away, then re-apply saved profile
+    client.post("/api/config", headers=hdrs, json={"allowed_roots": [str(sb1)], "enable_browser_tools": False})
+    assert len(state.config.allowed_roots) == 1
+    r_app = client.post("/api/profiles/Dual%20Sync/apply", headers=hdrs)
+    assert r_app.status_code == 200
+    assert len(state.config.allowed_roots) == 2
+    assert state.config.enable_browser_tools is True
+
+    # 1-click Save .md writes inside primary root notes/ and blocks traversal
+    r_bad = client.post("/api/save-note", headers=hdrs, json={"filename": "../evil.md", "content": "nope"})
+    assert r_bad.status_code == 400
+    r_note = client.post("/api/save-note", headers=hdrs, json={"filename": "summary", "content": "# Hi"})
+    assert r_note.status_code == 200
+    assert (sb1 / "notes" / "summary.md").read_text(encoding="utf-8") == "# Hi"
+
+    # Delete profile
+    assert client.delete("/api/profiles/Dual%20Sync", headers=hdrs).status_code == 200

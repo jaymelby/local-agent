@@ -22,6 +22,7 @@ from pydantic import BaseModel
 from .agent import LocalAgent
 from .config import AgentConfig
 from .history import HistoryStore
+from .profiles import ProfileStore
 from .recipes import delete_recipe, list_recipes, load_recipe, save_recipe
 
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -33,6 +34,16 @@ class ConfigUpdate(BaseModel):
     allowed_roots: list[str] | None = None
     dry_run: bool | None = None
     enable_thinking: bool | None = None
+    enable_browser_tools: bool | None = None
+
+
+class ProfileSaveRequest(BaseModel):
+    name: str
+
+
+class SaveNoteRequest(BaseModel):
+    filename: str
+    content: str
 
 
 class ChatRequest(BaseModel):
@@ -146,12 +157,14 @@ class WebBridgeState:
         config: AgentConfig,
         *,
         recipes_dir: Path | None = None,
+        profiles_file: Path | None = None,
         shutdown_callback: Callable[[], None] | None = None,
         folder_picker: Callable[[str | None], str | None] | None = None,
         foundry_discoverer: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self.config = config
         self.recipes_dir = recipes_dir
+        self.profiles = ProfileStore(profiles_file or (Path.cwd() / ".local_agent_profiles.json"))
         self.shutdown_callback = shutdown_callback
         self.folder_picker = folder_picker or _pick_folder_windows
         self.foundry_discoverer = foundry_discoverer or _discover_foundry_local
@@ -180,6 +193,8 @@ class WebBridgeState:
                 self.config.dry_run = bool(upd.dry_run)
             if upd.enable_thinking is not None:
                 self.config.enable_thinking = upd.enable_thinking
+            if upd.enable_browser_tools is not None:
+                self.config.enable_browser_tools = bool(upd.enable_browser_tools)
             self.agent = self._make_agent()
             return self.snapshot()
 
@@ -212,8 +227,10 @@ class WebBridgeState:
             "allowed_roots": [str(r) for r in self.config.allowed_roots],
             "dry_run": self.config.dry_run,
             "enable_thinking": self.config.enable_thinking,
+            "enable_browser_tools": self.config.enable_browser_tools,
             "available_models": self.fetch_models(),
             "recipes": recipes,
+            "profiles": self.profiles.list_profiles(),
             "root_presets": [p for p in presets if Path(p["path"]).exists()],
             "last_undo": (
                 {
@@ -231,6 +248,7 @@ def create_app(
     config: AgentConfig,
     *,
     recipes_dir: Path | None = None,
+    profiles_file: Path | None = None,
     shutdown_callback: Callable[[], None] | None = None,
     folder_picker: Callable[[str | None], str | None] | None = None,
     foundry_discoverer: Callable[[], dict[str, Any]] | None = None,
@@ -238,6 +256,7 @@ def create_app(
     state = WebBridgeState(
         config,
         recipes_dir=recipes_dir,
+        profiles_file=profiles_file,
         shutdown_callback=shutdown_callback,
         folder_picker=folder_picker,
         foundry_discoverer=foundry_discoverer,
@@ -320,6 +339,91 @@ def create_app(
         except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(status_code=404, detail=str(exc))
         return {"ok": True, "state": state.snapshot()}
+
+    @app.post("/api/profiles")
+    def post_profile(
+        req: ProfileSaveRequest,
+        x_local_agent_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _require_token(x_local_agent_token)
+        try:
+            saved = state.profiles.save_profile(
+                req.name,
+                base_url=state.config.base_url,
+                model=state.config.model,
+                allowed_roots=[str(r) for r in state.config.allowed_roots],
+                dry_run=state.config.dry_run,
+                enable_thinking=state.config.enable_thinking,
+                enable_browser_tools=state.config.enable_browser_tools,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, "profile": saved, "state": state.snapshot()}
+
+    @app.post("/api/profiles/{name}/apply")
+    def apply_profile(
+        name: str,
+        x_local_agent_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _require_token(x_local_agent_token)
+        prof = state.profiles.get_profile(name)
+        if prof is None:
+            raise HTTPException(status_code=404, detail=f"Profile '{name}' not found.")
+        try:
+            new_state = state.update_config(
+                ConfigUpdate(
+                    base_url=prof.get("base_url"),
+                    model=prof.get("model"),
+                    allowed_roots=prof.get("allowed_roots"),
+                    dry_run=prof.get("dry_run"),
+                    enable_thinking=prof.get("enable_thinking"),
+                    enable_browser_tools=prof.get("enable_browser_tools"),
+                )
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, "state": new_state}
+
+    @app.delete("/api/profiles/{name}")
+    def remove_profile(
+        name: str,
+        x_local_agent_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _require_token(x_local_agent_token)
+        if not state.profiles.delete_profile(name):
+            raise HTTPException(status_code=404, detail=f"Profile '{name}' not found.")
+        return {"ok": True, "state": state.snapshot()}
+
+    @app.post("/api/save-note")
+    def post_save_note(
+        req: SaveNoteRequest,
+        x_local_agent_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        _require_token(x_local_agent_token)
+        raw_name = req.filename.strip()
+        if not raw_name:
+            raise HTTPException(status_code=400, detail="Filename is required.")
+        if not raw_name.lower().endswith((".md", ".txt", ".csv")):
+            raw_name += ".md"
+        rel = raw_name if ("/" in raw_name or "\\" in raw_name) else f"notes/{raw_name}"
+        try:
+            was_dry = state.agent.fs_tools.dry_run
+            state.agent.fs_tools.dry_run = False
+            try:
+                res = state.agent.fs_tools.write_text_file(
+                    {"path": rel, "content": req.content, "overwrite": False}
+                )
+            finally:
+                state.agent.fs_tools.dry_run = was_dry
+            if state.agent.history is not None and state.agent.fs_tools.executed_ops:
+                state.agent.history.record_run(
+                    f"Saved note: {rel}",
+                    list(state.agent.guard.allowed_roots),
+                    [state.agent.fs_tools.executed_ops[-1]],
+                )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, **res, "state": state.snapshot()}
 
     @app.post("/api/clear")
     def post_clear(x_local_agent_token: str | None = Header(default=None)) -> dict[str, Any]:

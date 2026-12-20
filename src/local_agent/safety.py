@@ -12,6 +12,8 @@ PROTECTED_OS_FILENAMES: frozenset[str] = frozenset(
         ".ds_store",
         "ntuser.dat",
         ".local_agent_history.json",
+        ".local_agent_profiles.json",
+        ".local_agent_index.db",
     }
 )
 

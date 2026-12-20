@@ -192,6 +192,11 @@ def main() -> None:
         help="Optional custom directory for Markdown recipe playbooks.",
     )
     parser.add_argument(
+        "--browser-tools",
+        action="store_true",
+        help="Opt-in: expose read-only Playwriter Chrome tab tools (list_browser_tabs, read_browser_tab).",
+    )
+    parser.add_argument(
         "--web",
         action="store_true",
         help="Launch the localhost browser UI (http://127.0.0.1:8765) instead of the terminal REPL.",
@@ -257,6 +262,7 @@ def main() -> None:
         dry_run=args.dry_run,
         auto_approve=args.yes,
         enable_thinking=False if args.no_think else None,
+        enable_browser_tools=bool(args.browser_tools),
         history_file=history_path,
     )
     agent = LocalAgent(cfg, batch_approval_callback=_confirm_batch)
