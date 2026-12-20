@@ -221,14 +221,24 @@ class WebBridgeState:
             {"label": "Downloads", "path": str((user_home / "Downloads").resolve())},
             {"label": "Documents", "path": str((user_home / "Documents").resolve())},
         ]
+        available_models = self.fetch_models()
+        emb_model = self.config.embedding_model.lower()
+        emb_ready = any(m.lower() == emb_model or "embed" in m.lower() for m in available_models)
         return {
             "base_url": self.config.base_url,
             "model": self.config.model,
+            "embedding_model": self.config.embedding_model,
             "allowed_roots": [str(r) for r in self.config.allowed_roots],
             "dry_run": self.config.dry_run,
             "enable_thinking": self.config.enable_thinking,
             "enable_browser_tools": self.config.enable_browser_tools,
-            "available_models": self.fetch_models(),
+            "available_models": available_models,
+            "health": {
+                "llm_connected": len(available_models) > 0,
+                "model_count": len(available_models),
+                "embeddings_available": emb_ready,
+                "browser_enabled": self.config.enable_browser_tools,
+            },
             "recipes": recipes,
             "profiles": self.profiles.list_profiles(),
             "root_presets": [p for p in presets if Path(p["path"]).exists()],

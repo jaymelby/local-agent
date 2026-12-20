@@ -29,16 +29,16 @@
     font-family: var(--sans);
     height: 100vh;
     display: grid;
-    grid-template-columns: 325px 1fr;
+    grid-template-columns: 332px 1fr;
     overflow: hidden;
   }
   aside {
     background: var(--panel);
     border-right: 1px solid var(--border);
-    padding: 16px;
+    padding: 14px 15px;
     display: flex;
     flex-direction: column;
-    gap: 13px;
+    gap: 10px;
     overflow-y: auto;
   }
   .brand {
@@ -55,20 +55,98 @@
     color: var(--accent);
     border: 1px solid rgba(88,166,255,0.3);
   }
-  .section-head {
+  /* Live health strip */
+  .health-strip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 6px 8px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  .hpill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    color: var(--muted);
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+  }
+  .hpill .hdot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--muted);
+  }
+  .hpill.ok { color: var(--text); border-color: rgba(63,185,80,0.4); }
+  .hpill.ok .hdot { background: var(--green); }
+  .hpill.warn { border-color: rgba(210,153,34,0.45); }
+  .hpill.warn .hdot { background: var(--yellow); }
+  .hpill.off .hdot { background: #6e7681; }
+  .icon-btn {
+    margin-left: auto;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--muted);
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 12px;
+    padding: 2px 6px;
+  }
+  .icon-btn:hover { color: var(--text); border-color: var(--border); }
+
+  /* Collapsible sidebar groups */
+  details.side-group {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: rgba(13,17,23,0.35);
+    padding: 8px 10px;
+  }
+  details.side-group > summary {
+    list-style: none;
+    cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 6px;
-  }
-  .section-label {
     font-size: 11px;
     text-transform: uppercase;
     letter-spacing: 0.7px;
     color: var(--muted);
-    display: block;
+    user-select: none;
+  }
+  details.side-group > summary::-webkit-details-marker { display: none; }
+  details.side-group > summary::before {
+    content: "▸";
+    margin-right: 6px;
+    font-size: 10px;
+    transition: transform 0.12s ease;
+  }
+  details.side-group[open] > summary::before { content: "▾"; }
+  .side-group-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: 1;
+  }
+  .side-body {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
   .field { display: flex; flex-direction: column; gap: 4px; }
+  .section-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--muted);
+    display: block;
+  }
   .input-row { display: flex; gap: 6px; }
   input[type="text"], select {
     width: 100%;
@@ -76,12 +154,12 @@
     color: var(--text);
     border: 1px solid var(--border);
     border-radius: 7px;
-    padding: 8px 10px;
-    font-size: 13px;
+    padding: 7px 9px;
+    font-size: 12.5px;
     outline: none;
   }
   input[type="text"]:focus, select:focus, textarea:focus { border-color: var(--accent); }
-  .root-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 4px; }
+  .root-list { display: flex; flex-direction: column; gap: 4px; }
   .root-chip {
     display: flex;
     align-items: center;
@@ -105,13 +183,6 @@
     line-height: 1;
   }
   .root-chip button:hover { color: var(--red); }
-  .msg-actions {
-    display: flex;
-    gap: 6px;
-    margin-top: 10px;
-    padding-top: 8px;
-    border-top: 1px solid rgba(48,54,61,0.6);
-  }
   .profile-chip {
     display: inline-flex;
     align-items: center;
@@ -125,16 +196,12 @@
     cursor: pointer;
   }
   .profile-chip:hover { border-color: var(--accent); }
-  .profile-chip .del-x {
-    color: var(--muted);
-    font-weight: bold;
-    padding-left: 2px;
-  }
+  .profile-chip .del-x { color: var(--muted); font-weight: bold; padding-left: 2px; }
   .profile-chip .del-x:hover { color: var(--red); }
-  .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .pill-row { display: flex; flex-wrap: wrap; gap: 5px; }
   .pill {
     font-size: 11px;
-    padding: 4px 8px;
+    padding: 3px 8px;
     border-radius: 6px;
     background: var(--panel-2);
     border: 1px solid var(--border);
@@ -148,10 +215,12 @@
     justify-content: space-between;
     background: var(--panel-2);
     border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 8px 10px;
-    font-size: 13px;
+    border-radius: 7px;
+    padding: 7px 10px;
+    font-size: 12.5px;
+    cursor: pointer;
   }
+  .toggle-row input { cursor: pointer; }
   .btn {
     background: var(--panel-2);
     color: var(--text);
@@ -175,19 +244,15 @@
   .btn-danger { border-color: rgba(248,81,73,0.45); color: #ff7b72; text-align: center; }
   .btn-danger:hover:not(:disabled) { background: rgba(248,81,73,0.14); border-color: var(--red); }
   .btn-success { background: #238636; border-color: #2ea043; color: #fff; text-align: center; font-weight: 600; }
-  .btn-xs { padding: 3px 8px; font-size: 11px; }
-  .recipe-list { display: flex; flex-direction: column; gap: 6px; }
+  .btn-xs { padding: 3px 8px; font-size: 11px; text-align: center; }
+  .recipe-list { display: flex; flex-direction: column; gap: 5px; }
   .recipe-row { display: flex; gap: 5px; align-items: stretch; }
-  .recipe-btn { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .recipe-btn strong { font-size: 12.5px; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recipe-btn { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 6px 9px; }
+  .recipe-btn strong { font-size: 12px; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .recipe-btn span { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .recipe-edit-btn {
-    padding: 0 9px;
-    text-align: center;
-    color: var(--muted);
-    font-size: 13px;
-  }
+  .recipe-edit-btn { padding: 0 9px; text-align: center; color: var(--muted); font-size: 13px; }
   .recipe-edit-btn:hover { color: var(--text); }
+
   main {
     display: flex;
     flex-direction: column;
@@ -203,8 +268,10 @@
     background: var(--panel);
     font-size: 13px;
     min-height: 44px;
+    gap: 12px;
   }
-  .status-left { display: flex; align-items: center; gap: 10px; }
+  .status-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  #statusText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dot {
     width: 9px; height: 9px; border-radius: 50%;
     background: var(--green);
@@ -251,12 +318,32 @@
     color: var(--muted);
     margin-bottom: 8px;
   }
-  .activity {
+  /* Auto-collapsing activity trace */
+  details.activity-wrap {
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: 8px;
-    padding: 8px 10px;
     margin-bottom: 10px;
+    overflow: hidden;
+  }
+  details.activity-wrap > summary {
+    padding: 6px 10px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  details.activity-wrap > summary::-webkit-details-marker { display: none; }
+  details.activity-wrap > summary::before { content: "▸ "; color: var(--accent); margin-right: 4px; }
+  details.activity-wrap[open] > summary::before { content: "▾ "; }
+  details.activity-wrap[open] > summary { border-bottom: 1px solid var(--border); }
+  .activity {
+    padding: 8px 10px;
     font-family: var(--mono);
     font-size: 12px;
     max-height: 220px;
@@ -266,14 +353,12 @@
   .act-ok { color: var(--green); }
   .act-err { color: var(--red); }
   .act-info { color: var(--accent); }
+  .act-prog { color: var(--yellow); }
   .act-muted { color: var(--muted); }
+
   .answer-body { white-space: pre-wrap; word-break: break-word; }
   .answer-body.md { white-space: normal; }
-  .answer-body.md h1, .answer-body.md h2, .answer-body.md h3 {
-    margin: 10px 0 6px 0;
-    line-height: 1.3;
-    color: var(--text);
-  }
+  .answer-body.md h1, .answer-body.md h2, .answer-body.md h3 { margin: 10px 0 6px 0; line-height: 1.3; color: var(--text); }
   .answer-body.md h1 { font-size: 17px; }
   .answer-body.md h2 { font-size: 15.5px; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
   .answer-body.md h3 { font-size: 14px; color: var(--accent); }
@@ -303,12 +388,16 @@
     margin: 8px 0;
     font-size: 13px;
   }
-  .answer-body.md th, .answer-body.md td {
-    border: 1px solid var(--border);
-    padding: 6px 8px;
-    text-align: left;
-  }
+  .answer-body.md th, .answer-body.md td { border: 1px solid var(--border); padding: 6px 8px; text-align: left; }
   .answer-body.md th { background: var(--panel-2); font-weight: 600; }
+
+  .msg-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(48,54,61,0.6);
+  }
   .approval-card {
     background: rgba(210,153,34,0.1);
     border: 1px solid rgba(210,153,34,0.55);
@@ -362,10 +451,11 @@
     border-top: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 7px;
   }
   .footer-note { font-size: 11px; color: var(--muted); }
-  /* Modal */
+
+  /* Modals */
   .modal-backdrop {
     position: fixed;
     inset: 0;
@@ -382,99 +472,163 @@
     border-radius: 12px;
     width: 560px;
     max-width: 94vw;
+    max-height: 88vh;
+    overflow-y: auto;
     padding: 18px 20px;
     display: flex;
     flex-direction: column;
     gap: 12px;
-    box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+    box-shadow: 0 20px 50px rgba(0,0,0,0.55);
   }
-  .modal h2 { margin: 0; font-size: 16px; }
+  .modal.sm { width: 440px; }
+  .modal h2 { margin: 0; font-size: 15.5px; }
+  .modal p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
   .modal textarea {
     font-family: var(--mono);
     font-size: 12.5px;
-    min-height: 220px;
-    max-height: 420px;
+    min-height: 210px;
+    max-height: 400px;
     resize: vertical;
   }
   .modal-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
   .modal-error { color: var(--red); font-size: 12px; min-height: 16px; }
+  .undo-table-wrap { max-height: 280px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); padding: 6px; }
+
+  /* Toasts */
+  .toast-stack {
+    position: fixed;
+    right: 18px;
+    bottom: 84px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 200;
+    pointer-events: none;
+  }
+  .toast {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 9px 13px;
+    font-size: 12.5px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    max-width: 340px;
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 0.16s ease, transform 0.16s ease;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.ok { border-left-color: var(--green); }
+  .toast.err { border-left-color: var(--red); }
 </style>
 </head>
 <body>
   <aside>
     <div class="brand">
       <h1>local-agent</h1>
-      <span class="badge">127.0.0.1 only</span>
+      <span class="badge">127.0.0.1</span>
     </div>
 
-    <div>
-      <div class="section-head">
-        <span class="section-label" style="margin:0;">Workspaces</span>
-        <button class="btn btn-xs" onclick="saveCurrentProfile()">+ Save</button>
+    <div class="health-strip" id="healthStrip">
+      <span class="hpill off" id="pillLlm" title="Local LLM server connection"><span class="hdot"></span>LLM</span>
+      <span class="hpill off" id="pillRag" title="Local Nomic embedding model availability"><span class="hdot"></span>RAG</span>
+      <span class="hpill off" id="pillBrowser" title="Opt-in Playwriter browser tools"><span class="hdot"></span>Browser</span>
+      <button class="icon-btn" title="Refresh server &amp; models" onclick="refreshState()">↻</button>
+    </div>
+
+    <details class="side-group" open>
+      <summary>
+        <span class="side-group-head">
+          <span>Workspaces</span>
+          <button class="btn btn-xs" onclick="event.preventDefault(); event.stopPropagation(); openSaveWorkspaceDialog();">+ Save</button>
+        </span>
+      </summary>
+      <div class="side-body">
+        <div class="pill-row" id="profileList"></div>
       </div>
-      <div class="pill-row" id="profileList"></div>
-    </div>
+    </details>
 
-    <div class="field">
-      <label class="section-label">Server Base URL</label>
-      <input type="text" id="baseUrl" />
-      <div class="pill-row">
-        <button class="pill" onclick="setUrl('http://127.0.0.1:1234/v1')">LM Studio</button>
-        <button class="pill" onclick="discoverFoundry()">Foundry Local</button>
-        <button class="pill" onclick="setUrl('http://127.0.0.1:11434/v1')">Ollama</button>
+    <details class="side-group" open>
+      <summary><span class="side-group-head"><span>Allowed Folders</span></span></summary>
+      <div class="side-body">
+        <div class="root-list" id="rootList"></div>
+        <div class="input-row">
+          <input type="text" id="rootInput" placeholder="Add folder path..." />
+          <button class="btn btn-xs" style="white-space:nowrap;" onclick="addTypedRoot()">+ Add</button>
+          <button class="btn btn-xs" id="browseBtn" style="white-space:nowrap;" onclick="pickFolder()">Browse…</button>
+        </div>
+        <div class="pill-row" id="rootPresets"></div>
       </div>
-    </div>
+    </details>
 
-    <div class="field">
-      <label class="section-label">Model</label>
-      <select id="modelSelect"></select>
-      <input type="text" id="modelCustom" placeholder="Or type custom model ID..." />
-    </div>
-
-    <div class="field">
-      <label class="section-label">Allowed Folders (Sandbox Roots)</label>
-      <div class="root-list" id="rootList"></div>
-      <div class="input-row">
-        <input type="text" id="rootInput" placeholder="Add folder path..." />
-        <button class="btn btn-xs" style="white-space:nowrap;" onclick="addTypedRoot()">+ Add</button>
-        <button class="btn btn-xs" id="browseBtn" style="white-space:nowrap;" onclick="pickFolder()">Browse…</button>
+    <details class="side-group" open>
+      <summary><span class="side-group-head"><span>Model &amp; Modes</span></span></summary>
+      <div class="side-body">
+        <div class="field">
+          <label class="section-label">Model (auto-applies)</label>
+          <select id="modelSelect" onchange="applyConfig(true, 'Model updated')"></select>
+        </div>
+        <label class="toggle-row">
+          <span>Thinking mode</span>
+          <input type="checkbox" id="thinkingToggle" onchange="applyConfig(true, this.checked ? 'Thinking mode: ON' : 'Thinking mode: OFF')" />
+        </label>
+        <label class="toggle-row">
+          <span>Dry-run (plan only)</span>
+          <input type="checkbox" id="dryRunToggle" onchange="applyConfig(true, this.checked ? 'Dry-run: ON' : 'Dry-run: OFF')" />
+        </label>
+        <label class="toggle-row" title="Opt-in read-only Playwriter Chrome tab reader">
+          <span>Browser tools (Playwriter)</span>
+          <input type="checkbox" id="browserToggle" onchange="applyConfig(true, this.checked ? 'Browser tools: ON' : 'Browser tools: OFF')" />
+        </label>
       </div>
-      <div class="pill-row" id="rootPresets"></div>
-    </div>
+    </details>
 
-    <div class="toggle-row">
-      <span>Thinking mode</span>
-      <input type="checkbox" id="thinkingToggle" />
-    </div>
-
-    <div class="toggle-row">
-      <span>Dry-run (plan only)</span>
-      <input type="checkbox" id="dryRunToggle" />
-    </div>
-
-    <div class="toggle-row" title="Opt-in read-only Playwriter Chrome tab reader">
-      <span>Browser tools (Playwriter)</span>
-      <input type="checkbox" id="browserToggle" />
-    </div>
-
-    <button class="btn btn-primary" onclick="applyConfig()">Apply Settings</button>
-
-    <div>
-      <div class="section-head">
-        <span class="section-label" style="margin:0;">Recipes</span>
-        <button class="btn btn-xs" onclick="openRecipeModal(null)">+ New</button>
+    <details class="side-group">
+      <summary><span class="side-group-head"><span>Server Connection</span></span></summary>
+      <div class="side-body">
+        <div class="field">
+          <label class="section-label">Base URL</label>
+          <div class="input-row">
+            <input type="text" id="baseUrl" />
+            <button class="btn btn-xs btn-primary" onclick="applyConfig(true, 'Server settings applied')">Apply</button>
+          </div>
+          <div class="pill-row">
+            <button class="pill" onclick="setUrlAndApply('http://127.0.0.1:1234/v1')">LM Studio</button>
+            <button class="pill" onclick="discoverFoundry()">Foundry Local</button>
+            <button class="pill" onclick="setUrlAndApply('http://127.0.0.1:11434/v1')">Ollama</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="section-label">Custom Model ID</label>
+          <div class="input-row">
+            <input type="text" id="modelCustom" placeholder="Override model ID..." />
+            <button class="btn btn-xs" onclick="applyConfig(true, 'Custom model applied')">Set</button>
+          </div>
+        </div>
       </div>
-      <div class="recipe-list" id="recipeList"></div>
-    </div>
+    </details>
 
-    <div style="display:flex; gap:8px;">
-      <button class="btn" style="flex:1; text-align:center;" onclick="clearChat()">Clear Chat</button>
-      <button class="btn btn-danger" style="flex:1;" id="undoBtn" onclick="undoLast()">Undo Run</button>
-    </div>
+    <details class="side-group" open>
+      <summary>
+        <span class="side-group-head">
+          <span>Recipes</span>
+          <button class="btn btn-xs" onclick="event.preventDefault(); event.stopPropagation(); openRecipeModal(null);">+ New</button>
+        </span>
+      </summary>
+      <div class="side-body">
+        <div class="recipe-list" id="recipeList"></div>
+      </div>
+    </details>
 
     <div class="footer-zone">
+      <div style="display:flex; gap:7px;">
+        <button class="btn" style="flex:1; text-align:center;" onclick="clearChat()">Clear Chat</button>
+        <button class="btn btn-danger" style="flex:1;" id="undoBtn" onclick="openUndoPreviewModal()">Undo Run</button>
+      </div>
       <div class="footer-note" id="undoInfo">No recorded runs yet.</div>
-      <button class="btn btn-danger" id="stopBtn" onclick="stopServerAndClose()">Stop Server &amp; Close Page</button>
+      <button class="btn btn-danger" id="stopBtn" onclick="confirmStopServer()">Stop Server &amp; Close Page</button>
     </div>
   </aside>
 
@@ -484,7 +638,7 @@
         <span class="dot" id="statusDot"></span>
         <span id="statusText">Idle — ready</span>
       </div>
-      <div style="display:flex; align-items:center; gap:10px;">
+      <div style="display:flex; align-items:center; gap:10px; flex-shrink:0;">
         <span style="color:var(--muted); font-family:var(--mono); font-size:12px;" id="statusMeta"></span>
         <button class="btn btn-danger btn-xs" id="cancelRunBtn" style="display:none;" onclick="cancelActiveRun()">Stop Run</button>
       </div>
@@ -493,13 +647,13 @@
     <div class="chat-scroll" id="chatScroll">
       <div class="msg assistant">
         <div class="msg-header"><span>local-agent</span><span>ready</span></div>
-        <div class="answer-body">Pick a folder with <strong>Browse…</strong>, click or edit a <strong>Recipe</strong>, or type any file-management or Windows inspection request below. Live step progress, streaming tokens, and batch-approval tables appear right here in real time.</div>
+        <div class="answer-body">Pick folders with <strong>Browse…</strong>, switch saved <strong>Workspaces</strong>, click a <strong>Recipe</strong>, or press <code>Ctrl+K</code> to ask anything. Toggles auto-apply immediately; tool traces collapse cleanly once answers finish.</div>
       </div>
     </div>
 
     <div class="composer">
       <div class="composer-inner">
-        <textarea id="promptInput" rows="2" placeholder="Ask local-agent to inspect, organize, summarize PDFs/CSVs, or clean your clipboard... (Enter to send, Shift+Enter for newline)"></textarea>
+        <textarea id="promptInput" rows="2" placeholder="Ask local-agent to inspect, organize, OCR scanned PDFs, semantic-search, or sync folders... (Ctrl+K to focus, Enter to send)"></textarea>
         <button class="btn btn-primary" id="sendBtn" style="padding:0 20px;" onclick="sendMessage()">Send</button>
       </div>
     </div>
@@ -523,14 +677,48 @@
       </div>
       <div class="modal-error" id="recError"></div>
       <div class="modal-actions">
-        <button class="btn btn-danger" id="recDeleteBtn" onclick="deleteEditingRecipe()" style="display:none;">Delete Recipe</button>
+        <button class="btn btn-danger" id="recDeleteBtn" onclick="confirmDeleteRecipe()" style="display:none;">Delete Recipe</button>
         <div style="display:flex; gap:8px; margin-left:auto;">
-          <button class="btn" onclick="closeRecipeModal()">Cancel</button>
+          <button class="btn" onclick="closeAllModals()">Cancel</button>
           <button class="btn btn-primary" onclick="saveEditingRecipe()">Save Recipe</button>
         </div>
       </div>
     </div>
   </div>
+
+  <!-- Generic Inline Dialog Modal (replaces prompt/confirm) -->
+  <div class="modal-backdrop" id="dialogModal">
+    <div class="modal sm">
+      <h2 id="dlgTitle">Confirm</h2>
+      <p id="dlgMessage"></p>
+      <input type="text" id="dlgInput" style="display:none;" />
+      <div class="modal-actions" style="justify-content:flex-end;">
+        <button class="btn" onclick="closeAllModals()">Cancel</button>
+        <button class="btn btn-primary" id="dlgConfirmBtn">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Undo Preview Modal -->
+  <div class="modal-backdrop" id="undoModal">
+    <div class="modal">
+      <h2>Preview Undo — Last Recorded Run</h2>
+      <p id="undoModalSubtitle"></p>
+      <div class="undo-table-wrap">
+        <table class="approval-table" style="margin:0;">
+          <thead><tr><th>#</th><th>Revert Action</th><th>Target</th></tr></thead>
+          <tbody id="undoPreviewBody"></tbody>
+        </table>
+      </div>
+      <div id="undoModalWarnings" style="font-size:12px; color:#e3b341;"></div>
+      <div class="modal-actions" style="justify-content:flex-end;">
+        <button class="btn" onclick="closeAllModals()">Cancel</button>
+        <button class="btn btn-danger" id="undoConfirmBtn" onclick="executeUndo()">Revert Run</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toastStack"></div>
 
 <script>
 const TOKEN = "__LOCAL_AGENT_TOKEN__";
@@ -541,10 +729,67 @@ let runStartMs = 0;
 let cachedRecipes = [];
 let activeRoots = [];
 let editingRecipeName = null;
+let dialogHandler = null;
 
 function headers() {
   return { "Content-Type": "application/json", "X-Local-Agent-Token": TOKEN };
 }
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+}
+
+function showToast(msg, kind = "info") {
+  const stack = document.getElementById("toastStack");
+  const el = document.createElement("div");
+  el.className = "toast " + (kind === "ok" ? "ok" : kind === "err" ? "err" : "");
+  el.textContent = msg;
+  stack.appendChild(el);
+  requestAnimationFrame(() => el.classList.add("show"));
+  setTimeout(() => {
+    el.classList.remove("show");
+    setTimeout(() => el.remove(), 220);
+  }, 2800);
+}
+
+function closeAllModals() {
+  document.querySelectorAll(".modal-backdrop").forEach(m => m.classList.remove("open"));
+  dialogHandler = null;
+}
+
+function openDialog({ title, message, inputDefault = null, confirmLabel = "Confirm", danger = false, onConfirm }) {
+  document.getElementById("dlgTitle").textContent = title;
+  document.getElementById("dlgMessage").textContent = message;
+  const inp = document.getElementById("dlgInput");
+  if (inputDefault !== null) {
+    inp.style.display = "block";
+    inp.value = inputDefault;
+  } else {
+    inp.style.display = "none";
+    inp.value = "";
+  }
+  const btn = document.getElementById("dlgConfirmBtn");
+  btn.textContent = confirmLabel;
+  btn.className = danger ? "btn btn-danger" : "btn btn-primary";
+  dialogHandler = async () => {
+    const val = inputDefault !== null ? inp.value.trim() : true;
+    if (inputDefault !== null && !val) return;
+    closeAllModals();
+    await onConfirm(val);
+  };
+  btn.onclick = () => dialogHandler && dialogHandler();
+  document.getElementById("dialogModal").classList.add("open");
+  if (inputDefault !== null) {
+    setTimeout(() => { inp.focus(); inp.select(); }, 30);
+  }
+}
+
+document.getElementById("dlgInput").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && dialogHandler) {
+    e.preventDefault();
+    dialogHandler();
+  }
+});
 
 function setStatus(text, isBusy = false, meta = "") {
   document.getElementById("statusText").textContent = text;
@@ -567,213 +812,33 @@ function setStatus(text, isBusy = false, meta = "") {
   }
 }
 
-async function discoverFoundry() {
-  if (busy || serverStopped) return;
-  setStatus("Checking Foundry Local...", false, "");
-  const r = await fetch("/api/discover-foundry", { method: "POST", headers: headers() });
-  const data = await r.json();
-  if (data.found && data.state) {
-    renderState(data.state);
-    setStatus(`Connected to Foundry Local (${data.base_url})`, false, data.state.model);
+function renderHealth(h, st) {
+  const llm = document.getElementById("pillLlm");
+  const rag = document.getElementById("pillRag");
+  const brw = document.getElementById("pillBrowser");
+  if (h && h.llm_connected) {
+    llm.className = "hpill ok";
+    llm.title = `Connected to ${st.base_url} (${h.model_count} models)`;
+    llm.innerHTML = `<span class="hdot"></span>LLM`;
   } else {
-    setStatus(data.error || "Foundry Local not detected", false, "");
+    llm.className = "hpill warn";
+    llm.title = `No models returned by ${st.base_url}`;
+    llm.innerHTML = `<span class="hdot"></span>LLM offline`;
   }
-}
-
-async function saveCurrentProfile() {
-  if (serverStopped) return;
-  const name = prompt("Save current folders, model, and toggles as workspace name (e.g. NAS Audiobooks):");
-  if (!name || !name.trim()) return;
-  await applyConfig();
-  const r = await fetch("/api/profiles", {
-    method: "POST",
-    headers: headers(),
-    body: JSON.stringify({ name: name.trim() }),
-  });
-  if (!r.ok) {
-    const e = await r.json().catch(() => ({ detail: r.statusText }));
-    setStatus("Save workspace error: " + (e.detail || r.statusText), false);
-    return;
+  if (h && h.embeddings_available) {
+    rag.className = "hpill ok";
+    rag.title = `Embeddings ready (${st.embedding_model})`;
+  } else {
+    rag.className = "hpill off";
+    rag.title = `Load ${st.embedding_model || "Nomic"} for semantic search`;
   }
-  const data = await r.json();
-  if (data.state) renderState(data.state);
-  setStatus(`Saved workspace '${name.trim()}'`, false, "");
-}
-
-async function applyProfile(name) {
-  if (busy || serverStopped) return;
-  const r = await fetch(`/api/profiles/${encodeURIComponent(name)}/apply`, {
-    method: "POST",
-    headers: headers(),
-  });
-  if (!r.ok) {
-    const e = await r.json().catch(() => ({ detail: r.statusText }));
-    setStatus("Load workspace error: " + (e.detail || r.statusText), false);
-    return;
+  if (h && h.browser_enabled) {
+    brw.className = "hpill ok";
+    brw.title = "Playwriter read-only browser tools enabled";
+  } else {
+    brw.className = "hpill off";
+    brw.title = "Browser tools disabled (toggle in Model & Modes)";
   }
-  const data = await r.json();
-  if (data.state) renderState(data.state);
-  setStatus(`Loaded workspace '${name}'`, false, data.state?.model || "");
-}
-
-async function deleteProfile(name) {
-  if (serverStopped) return;
-  if (!confirm(`Delete saved workspace '${name}'?`)) return;
-  const r = await fetch(`/api/profiles/${encodeURIComponent(name)}`, {
-    method: "DELETE",
-    headers: headers(),
-  });
-  if (r.ok) {
-    const data = await r.json();
-    if (data.state) renderState(data.state);
-    setStatus(`Deleted workspace '${name}'`, false, "");
-  }
-}
-
-function attachAnswerActions(botEl, rawText) {
-  if (!rawText || !rawText.trim()) return;
-  const bar = document.createElement("div");
-  bar.className = "msg-actions";
-
-  const copyBtn = document.createElement("button");
-  copyBtn.className = "btn btn-xs";
-  copyBtn.textContent = "Copy";
-  copyBtn.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(rawText);
-      copyBtn.textContent = "Copied!";
-      setTimeout(() => { copyBtn.textContent = "Copy"; }, 1400);
-    } catch (_) {}
-  };
-
-  const saveBtn = document.createElement("button");
-  saveBtn.className = "btn btn-xs";
-  saveBtn.textContent = "Save .md";
-  saveBtn.onclick = async () => {
-    const stamp = new Date().toISOString().slice(0, 10);
-    const fname = prompt("Save note inside primary allowed folder (notes/...):", `note_${stamp}.md`);
-    if (!fname || !fname.trim()) return;
-    const r = await fetch("/api/save-note", {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify({ filename: fname.trim(), content: rawText }),
-    });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      setStatus("Save note error: " + (data.detail || r.statusText), false);
-      return;
-    }
-    if (data.state) renderState(data.state);
-    saveBtn.textContent = `Saved (${data.path})`;
-    setStatus(`Saved note to ${data.path}`, false, "");
-  };
-
-  bar.appendChild(copyBtn);
-  bar.appendChild(saveBtn);
-  botEl.appendChild(bar);
-}
-
-async function cancelActiveRun() {
-  if (!busy) return;
-  document.getElementById("cancelRunBtn").disabled = true;
-  document.getElementById("statusText").textContent = "Cancelling run...";
-  try {
-    await fetch("/api/cancel", { method: "POST", headers: headers() });
-  } finally {
-    document.getElementById("cancelRunBtn").disabled = false;
-  }
-}
-
-function renderInlineMd(escaped) {
-  return escaped
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
-}
-
-function renderMarkdown(raw) {
-  const text = String(raw || "");
-  // Split out fenced code blocks first so we never transform inside them
-  const parts = text.split(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g);
-  let out = "";
-  for (let i = 0; i < parts.length; i += 3) {
-    const prose = parts[i] || "";
-    const lines = prose.split(/\r?\n/);
-    let j = 0;
-    while (j < lines.length) {
-      const line = lines[j];
-      const trimmed = line.trim();
-      if (!trimmed) { j++; continue; }
-
-      // Markdown table detection
-      if (trimmed.includes("|") && j + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(lines[j + 1])) {
-        const parseRow = (row) => row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => renderInlineMd(escapeHtml(c.trim())));
-        const hdrs = parseRow(line);
-        j += 2;
-        let bodyRows = "";
-        while (j < lines.length && lines[j].trim().includes("|")) {
-          const cells = parseRow(lines[j]);
-          bodyRows += "<tr>" + cells.map(c => `<td>${c}</td>`).join("") + "</tr>";
-          j++;
-        }
-        out += `<table><thead><tr>${hdrs.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${bodyRows}</tbody></table>`;
-        continue;
-      }
-
-      // Headings
-      const hm = trimmed.match(/^(#{1,3})\s+(.*)$/);
-      if (hm) {
-        const lvl = hm[1].length;
-        out += `<h${lvl}>${renderInlineMd(escapeHtml(hm[2]))}</h${lvl}>`;
-        j++;
-        continue;
-      }
-
-      // Unordered list
-      if (/^[-*]\s+/.test(trimmed)) {
-        let items = "";
-        while (j < lines.length && /^\s*[-*]\s+/.test(lines[j])) {
-          items += `<li>${renderInlineMd(escapeHtml(lines[j].replace(/^\s*[-*]\s+/, "")))}</li>`;
-          j++;
-        }
-        out += `<ul>${items}</ul>`;
-        continue;
-      }
-
-      // Ordered list
-      if (/^\d+\.\s+/.test(trimmed)) {
-        let items = "";
-        while (j < lines.length && /^\s*\d+\.\s+/.test(lines[j])) {
-          items += `<li>${renderInlineMd(escapeHtml(lines[j].replace(/^\s*\d+\.\s+/, "")))}</li>`;
-          j++;
-        }
-        out += `<ol>${items}</ol>`;
-        continue;
-      }
-
-      // Paragraph
-      const pLines = [];
-      while (j < lines.length && lines[j].trim() && !/^(#{1,3}\s+|[-*]\s+|\d+\.\s+)/.test(lines[j].trim())) {
-        if (lines[j].includes("|") && j + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?/.test(lines[j + 1])) break;
-        pLines.push(renderInlineMd(escapeHtml(lines[j])));
-        j++;
-      }
-      out += `<p>${pLines.join("<br>")}</p>`;
-    }
-
-    if (i + 2 < parts.length) {
-      out += `<pre><code>${escapeHtml(parts[i + 2])}</code></pre>`;
-    }
-  }
-  return out;
-}
-
-function setUrl(u) {
-  document.getElementById("baseUrl").value = u;
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 }
 
 function renderRoots() {
@@ -794,7 +859,7 @@ function renderRoots() {
       rm.onclick = () => {
         activeRoots = activeRoots.filter((_, idx) => idx !== i);
         renderRoots();
-        applyConfig();
+        applyConfig(true, "Removed folder");
       };
       chip.appendChild(rm);
     }
@@ -810,7 +875,7 @@ function addRootPath(pathStr) {
   }
   document.getElementById("rootInput").value = "";
   renderRoots();
-  applyConfig();
+  applyConfig(true, "Folder added");
 }
 
 function addTypedRoot() {
@@ -821,6 +886,7 @@ function renderState(st) {
   cachedRecipes = st.recipes || [];
   activeRoots = Array.isArray(st.allowed_roots) ? [...st.allowed_roots] : [];
   renderRoots();
+  renderHealth(st.health, st);
   document.getElementById("baseUrl").value = st.base_url || "";
   document.getElementById("thinkingToggle").checked = st.enable_thinking === true;
   document.getElementById("dryRunToggle").checked = Boolean(st.dry_run);
@@ -843,7 +909,7 @@ function renderState(st) {
       del.className = "del-x";
       del.textContent = "×";
       del.title = "Delete workspace";
-      del.onclick = (e) => { e.stopPropagation(); deleteProfile(p.name); };
+      del.onclick = (e) => { e.stopPropagation(); confirmDeleteProfile(p.name); };
       chip.appendChild(lbl);
       chip.appendChild(del);
       profEl.appendChild(chip);
@@ -878,7 +944,7 @@ function renderState(st) {
       } else {
         activeRoots = [p.path];
         renderRoots();
-        applyConfig();
+        applyConfig(true, `Switched folder to ${p.label}`);
       }
     };
     presetsEl.appendChild(b);
@@ -921,6 +987,17 @@ async function loadState() {
   renderState(await r.json());
 }
 
+async function refreshState() {
+  if (serverStopped) return;
+  await loadState();
+  showToast("Refreshed server status & models", "ok");
+}
+
+function setUrlAndApply(u) {
+  document.getElementById("baseUrl").value = u;
+  applyConfig(true, `Server set to ${u}`);
+}
+
 async function pickFolder() {
   if (busy || serverStopped) return;
   const btn = document.getElementById("browseBtn");
@@ -935,7 +1012,8 @@ async function pickFolder() {
     });
     if (!r.ok) {
       const e = await r.json().catch(() => ({ detail: r.statusText }));
-      setStatus("Folder picker error: " + (e.detail || r.statusText), false);
+      showToast("Folder picker error: " + (e.detail || r.statusText), "err");
+      setStatus("Idle — ready", false, "");
       return;
     }
     const data = await r.json();
@@ -949,7 +1027,7 @@ async function pickFolder() {
   }
 }
 
-async function applyConfig() {
+async function applyConfig(showSuccessToast = false, toastLabel = "Settings saved") {
   if (serverStopped) return;
   const typed = document.getElementById("rootInput").value.trim();
   if (typed && !activeRoots.some(r => r.toLowerCase() === typed.toLowerCase())) {
@@ -969,11 +1047,89 @@ async function applyConfig() {
   const r = await fetch("/api/config", { method: "POST", headers: headers(), body: JSON.stringify(payload) });
   if (!r.ok) {
     const e = await r.json().catch(() => ({ detail: r.statusText }));
-    setStatus("Config error: " + (e.detail || r.statusText), false);
+    showToast("Config error: " + (e.detail || r.statusText), "err");
     return;
   }
   renderState(await r.json());
-  setStatus("Settings applied — ready", false, model);
+  setStatus("Idle — ready", false, model);
+  if (showSuccessToast) showToast(toastLabel, "ok");
+}
+
+async function discoverFoundry() {
+  if (busy || serverStopped) return;
+  setStatus("Checking Foundry Local...", false, "");
+  const r = await fetch("/api/discover-foundry", { method: "POST", headers: headers() });
+  const data = await r.json();
+  if (data.found && data.state) {
+    renderState(data.state);
+    setStatus(`Connected to Foundry Local`, false, data.state.model);
+    showToast(`Connected to Foundry Local (${data.base_url})`, "ok");
+  } else {
+    setStatus("Idle — ready", false, "");
+    showToast(data.error || "Foundry Local not detected", "err");
+  }
+}
+
+function openSaveWorkspaceDialog() {
+  if (serverStopped) return;
+  openDialog({
+    title: "Save Current Workspace",
+    message: "Saves your active Allowed Folders, Model, and Mode toggles locally for 1-click switching.",
+    inputDefault: "",
+    confirmLabel: "Save Workspace",
+    onConfirm: async (name) => {
+      await applyConfig(false);
+      const r = await fetch("/api/profiles", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ name }),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        showToast("Save workspace failed: " + (data.detail || r.statusText), "err");
+        return;
+      }
+      if (data.state) renderState(data.state);
+      showToast(`Saved workspace '${name}'`, "ok");
+    },
+  });
+}
+
+async function applyProfile(name) {
+  if (busy || serverStopped) return;
+  const r = await fetch(`/api/profiles/${encodeURIComponent(name)}/apply`, {
+    method: "POST",
+    headers: headers(),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    showToast("Load workspace failed: " + (data.detail || r.statusText), "err");
+    return;
+  }
+  if (data.state) renderState(data.state);
+  setStatus("Idle — ready", false, data.state?.model || "");
+  showToast(`Loaded workspace '${name}'`, "ok");
+}
+
+function confirmDeleteProfile(name) {
+  if (serverStopped) return;
+  openDialog({
+    title: "Delete Workspace",
+    message: `Remove saved workspace '${name}'? (No folders or files on disk are touched.)`,
+    confirmLabel: "Delete",
+    danger: true,
+    onConfirm: async () => {
+      const r = await fetch(`/api/profiles/${encodeURIComponent(name)}`, {
+        method: "DELETE",
+        headers: headers(),
+      });
+      if (r.ok) {
+        const data = await r.json();
+        if (data.state) renderState(data.state);
+        showToast(`Deleted workspace '${name}'`, "ok");
+      }
+    },
+  });
 }
 
 /* Recipe Editor Modal */
@@ -1004,10 +1160,6 @@ function openRecipeModal(name) {
   document.getElementById("recipeModal").classList.add("open");
 }
 
-function closeRecipeModal() {
-  document.getElementById("recipeModal").classList.remove("open");
-}
-
 async function saveEditingRecipe() {
   const name = document.getElementById("recName").value.trim();
   const title = document.getElementById("recTitle").value.trim();
@@ -1027,60 +1179,126 @@ async function saveEditingRecipe() {
   }
   const data = await r.json();
   if (data.state) renderState(data.state);
-  closeRecipeModal();
-  setStatus(`Saved recipe '${data.recipe.name}'`, false, "");
+  closeAllModals();
+  showToast(`Saved recipe '${data.recipe.name}'`, "ok");
 }
 
-async function deleteEditingRecipe() {
+function confirmDeleteRecipe() {
   if (!editingRecipeName) return;
-  if (!confirm(`Send recipe '${editingRecipeName}.md' to the Recycle Bin?`)) return;
-  const r = await fetch(`/api/recipes/${encodeURIComponent(editingRecipeName)}`, {
-    method: "DELETE",
-    headers: headers(),
+  const target = editingRecipeName;
+  closeAllModals();
+  openDialog({
+    title: "Delete Recipe",
+    message: `Send recipe '${target}.md' to the Windows Recycle Bin?`,
+    confirmLabel: "Delete Recipe",
+    danger: true,
+    onConfirm: async () => {
+      const r = await fetch(`/api/recipes/${encodeURIComponent(target)}`, {
+        method: "DELETE",
+        headers: headers(),
+      });
+      if (!r.ok) {
+        const e = await r.json().catch(() => ({ detail: r.statusText }));
+        showToast("Delete failed: " + (e.detail || r.statusText), "err");
+        return;
+      }
+      const data = await r.json();
+      if (data.state) renderState(data.state);
+      showToast(`Sent '${target}.md' to Recycle Bin`, "ok");
+    },
   });
-  if (!r.ok) {
-    const e = await r.json().catch(() => ({ detail: r.statusText }));
-    document.getElementById("recError").textContent = e.detail || r.statusText;
+}
+
+/* Undo Preview Modal */
+async function openUndoPreviewModal() {
+  if (busy || serverStopped) return;
+  const r = await fetch("/api/undo", {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ dry_run: true }),
+  });
+  const data = await r.json();
+  if (!data.ok) {
+    showToast(data.error || "Nothing to undo", "err");
     return;
   }
+  const reverted = data.reverted || [];
+  const warnings = data.warnings || [];
+  document.getElementById("undoModalSubtitle").textContent =
+    `Run from ${data.run_timestamp || "unknown"} — ${reverted.length} reversible action(s): ${data.run_prompt || ""}`;
+  const tbody = document.getElementById("undoPreviewBody");
+  tbody.innerHTML = "";
+  if (!reverted.length) {
+    tbody.innerHTML = `<tr><td colspan="3" style="color:var(--muted);">No automatic file moves to revert (see warnings below).</td></tr>`;
+  } else {
+    reverted.forEach((step, idx) => {
+      const detail = step.action === "restore_move" ? `${step.from} -> ${step.to}` : (step.path || "");
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td>${idx + 1}</td><td>${escapeHtml(step.action)}</td><td>${escapeHtml(detail)}</td>`;
+      tbody.appendChild(tr);
+    });
+  }
+  const warnEl = document.getElementById("undoModalWarnings");
+  warnEl.textContent = warnings.length ? warnings.map(w => "Warning: " + w).join(" | ") : "";
+  document.getElementById("undoModal").classList.add("open");
+}
+
+async function executeUndo() {
+  closeAllModals();
+  const r = await fetch("/api/undo", {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({ dry_run: false }),
+  });
   const data = await r.json();
   if (data.state) renderState(data.state);
-  closeRecipeModal();
-  setStatus(`Deleted recipe '${editingRecipeName}'`, false, "");
+  const count = (data.reverted || []).length;
+  showToast(`Undo complete: ${count} step(s) reverted`, data.ok ? "ok" : "err");
+  const lines = [`Undo ${data.ok ? "complete" : "failed"}: ${count} step(s) reverted.`];
+  for (const w of (data.warnings || [])) lines.push("Warning: " + w);
+  appendSimpleAssistant("Undo", lines.join("\n"));
 }
 
 async function clearChat() {
   if (serverStopped) return;
   await fetch("/api/clear", { method: "POST", headers: headers() });
   document.getElementById("chatScroll").innerHTML = "";
-  setStatus("Conversation cleared", false, "");
+  setStatus("Idle — ready", false, "");
+  showToast("Conversation cleared", "ok");
 }
 
-async function undoLast() {
-  if (busy || serverStopped) return;
-  if (!confirm("Revert the most recent recorded file-management run?")) return;
-  const r = await fetch("/api/undo", { method: "POST", headers: headers(), body: JSON.stringify({ dry_run: false }) });
-  const data = await r.json();
-  if (data.state) renderState(data.state);
-  const lines = [`Undo ${data.ok ? "complete" : "failed"}: ${(data.reverted || []).length} step(s) reverted.`];
-  for (const w of (data.warnings || [])) lines.push("Warning: " + w);
-  appendSimpleAssistant("Undo", lines.join("\n"));
+function confirmStopServer() {
+  openDialog({
+    title: "Stop Local Server",
+    message: "Stop the local-agent localhost server (127.0.0.1) and close this browser page?",
+    confirmLabel: "Stop Server & Close",
+    danger: true,
+    onConfirm: async () => {
+      serverStopped = true;
+      document.querySelectorAll("button, input, select, textarea").forEach(el => el.disabled = true);
+      try {
+        await fetch("/api/shutdown", { method: "POST", headers: headers() });
+      } catch (_) {}
+      const dot = document.getElementById("statusDot");
+      dot.classList.remove("busy");
+      dot.classList.add("stopped");
+      document.getElementById("statusText").textContent = "Server stopped — you can close this tab.";
+      document.getElementById("statusMeta").textContent = "offline";
+      appendSimpleAssistant("shutdown", "The local-agent localhost server has been stopped cleanly. You may close this browser tab.");
+      setTimeout(() => { window.close(); }, 350);
+    },
+  });
 }
 
-async function stopServerAndClose() {
-  if (!confirm("Stop the local-agent localhost server and close this page?")) return;
-  serverStopped = true;
-  document.querySelectorAll("button, input, select, textarea").forEach(el => el.disabled = true);
+async function cancelActiveRun() {
+  if (!busy) return;
+  document.getElementById("cancelRunBtn").disabled = true;
+  document.getElementById("statusText").textContent = "Cancelling run...";
   try {
-    await fetch("/api/shutdown", { method: "POST", headers: headers() });
-  } catch (_) {}
-  const dot = document.getElementById("statusDot");
-  dot.classList.remove("busy");
-  dot.classList.add("stopped");
-  document.getElementById("statusText").textContent = "Server stopped — you can close this tab.";
-  document.getElementById("statusMeta").textContent = "offline";
-  appendSimpleAssistant("shutdown", "The local-agent localhost server has been stopped cleanly. You may close this browser tab.");
-  setTimeout(() => { window.close(); }, 350);
+    await fetch("/api/cancel", { method: "POST", headers: headers() });
+  } finally {
+    document.getElementById("cancelRunBtn").disabled = false;
+  }
 }
 
 function appendSimpleAssistant(meta, text) {
@@ -1090,6 +1308,133 @@ function appendSimpleAssistant(meta, text) {
   el.innerHTML = `<div class="msg-header"><span>local-agent</span><span>${escapeHtml(meta)}</span></div><div class="answer-body">${escapeHtml(text)}</div>`;
   scroll.appendChild(el);
   scroll.scrollTop = scroll.scrollHeight;
+}
+
+function attachAnswerActions(botEl, rawText) {
+  if (!rawText || !rawText.trim()) return;
+  const bar = document.createElement("div");
+  bar.className = "msg-actions";
+
+  const copyBtn = document.createElement("button");
+  copyBtn.className = "btn btn-xs";
+  copyBtn.textContent = "Copy";
+  copyBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(rawText);
+      showToast("Copied response to clipboard", "ok");
+    } catch (_) {
+      showToast("Clipboard copy blocked by browser", "err");
+    }
+  };
+
+  const saveBtn = document.createElement("button");
+  saveBtn.className = "btn btn-xs";
+  saveBtn.textContent = "Save .md";
+  saveBtn.onclick = () => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    openDialog({
+      title: "Save Answer as Markdown",
+      message: "Saved inside your primary allowed folder (defaults to notes/<name>.md).",
+      inputDefault: `note_${stamp}.md`,
+      confirmLabel: "Save File",
+      onConfirm: async (fname) => {
+        const r = await fetch("/api/save-note", {
+          method: "POST",
+          headers: headers(),
+          body: JSON.stringify({ filename: fname, content: rawText }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          showToast("Save note error: " + (data.detail || r.statusText), "err");
+          return;
+        }
+        if (data.state) renderState(data.state);
+        saveBtn.textContent = `Saved (${data.path})`;
+        showToast(`Saved ${data.path}`, "ok");
+      },
+    });
+  };
+
+  bar.appendChild(copyBtn);
+  bar.appendChild(saveBtn);
+  botEl.appendChild(bar);
+}
+
+function renderInlineMd(escaped) {
+  return escaped
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
+}
+
+function renderMarkdown(raw) {
+  const text = String(raw || "");
+  const parts = text.split(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g);
+  let out = "";
+  for (let i = 0; i < parts.length; i += 3) {
+    const prose = parts[i] || "";
+    const lines = prose.split(/\r?\n/);
+    let j = 0;
+    while (j < lines.length) {
+      const line = lines[j];
+      const trimmed = line.trim();
+      if (!trimmed) { j++; continue; }
+
+      if (trimmed.includes("|") && j + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(lines[j + 1])) {
+        const parseRow = (row) => row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => renderInlineMd(escapeHtml(c.trim())));
+        const hdrs = parseRow(line);
+        j += 2;
+        let bodyRows = "";
+        while (j < lines.length && lines[j].trim().includes("|")) {
+          const cells = parseRow(lines[j]);
+          bodyRows += "<tr>" + cells.map(c => `<td>${c}</td>`).join("") + "</tr>";
+          j++;
+        }
+        out += `<table><thead><tr>${hdrs.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${bodyRows}</tbody></table>`;
+        continue;
+      }
+
+      const hm = trimmed.match(/^(#{1,3})\s+(.*)$/);
+      if (hm) {
+        const lvl = hm[1].length;
+        out += `<h${lvl}>${renderInlineMd(escapeHtml(hm[2]))}</h${lvl}>`;
+        j++;
+        continue;
+      }
+
+      if (/^[-*]\s+/.test(trimmed)) {
+        let items = "";
+        while (j < lines.length && /^\s*[-*]\s+/.test(lines[j])) {
+          items += `<li>${renderInlineMd(escapeHtml(lines[j].replace(/^\s*[-*]\s+/, "")))}</li>`;
+          j++;
+        }
+        out += `<ul>${items}</ul>`;
+        continue;
+      }
+
+      if (/^\d+\.\s+/.test(trimmed)) {
+        let items = "";
+        while (j < lines.length && /^\s*\d+\.\s+/.test(lines[j])) {
+          items += `<li>${renderInlineMd(escapeHtml(lines[j].replace(/^\s*\d+\.\s+/, "")))}</li>`;
+          j++;
+        }
+        out += `<ol>${items}</ol>`;
+        continue;
+      }
+
+      const pLines = [];
+      while (j < lines.length && lines[j].trim() && !/^(#{1,3}\s+|[-*]\s+|\d+\.\s+)/.test(lines[j].trim())) {
+        if (lines[j].includes("|") && j + 1 < lines.length && /^\s*\|?\s*:?-{2,}:?/.test(lines[j + 1])) break;
+        pLines.push(renderInlineMd(escapeHtml(lines[j])));
+        j++;
+      }
+      out += `<p>${pLines.join("<br>")}</p>`;
+    }
+    if (i + 2 < parts.length) {
+      out += `<pre><code>${escapeHtml(parts[i + 2])}</code></pre>`;
+    }
+  }
+  return out;
 }
 
 function formatAction(tool, args) {
@@ -1135,25 +1480,42 @@ async function startStream(payload, displayPrompt) {
   botEl.className = "msg assistant";
   botEl.innerHTML = `
     <div class="msg-header"><span>local-agent</span><span class="bot-meta">running...</span></div>
-    <div class="activity"></div>
+    <details class="activity-wrap" open>
+      <summary class="act-summary">Activity log (live)</summary>
+      <div class="activity"></div>
+    </details>
     <div class="approval-slot"></div>
     <div class="answer-body"></div>
   `;
   scroll.appendChild(botEl);
   scroll.scrollTop = scroll.scrollHeight;
 
+  const actWrap = botEl.querySelector(".activity-wrap");
+  const actSum = botEl.querySelector(".act-summary");
   const actEl = botEl.querySelector(".activity");
   const appSlot = botEl.querySelector(".approval-slot");
   const ansEl = botEl.querySelector(".answer-body");
   const metaEl = botEl.querySelector(".bot-meta");
+  let liveProgLine = null;
 
   function logAct(text, cls = "act-muted") {
+    liveProgLine = null;
     const line = document.createElement("div");
     line.className = "act-line " + cls;
     line.textContent = text;
     actEl.appendChild(line);
     actEl.scrollTop = actEl.scrollHeight;
     scroll.scrollTop = scroll.scrollHeight;
+  }
+
+  function updateProg(text) {
+    if (!liveProgLine) {
+      liveProgLine = document.createElement("div");
+      liveProgLine.className = "act-line act-prog";
+      actEl.appendChild(liveProgLine);
+    }
+    liveProgLine.textContent = "    ⋯ " + text;
+    actEl.scrollTop = actEl.scrollHeight;
   }
 
   let streamedContent = "";
@@ -1216,6 +1578,9 @@ async function startStream(payload, displayPrompt) {
           logAct(`  ↳ LLM replied in ${ev.latency_s}s (${ev.gen_tok_per_s} tok/s, ${ev.tool_call_count} tool call${ev.tool_call_count === 1 ? "" : "s"})`, "act-muted");
         } else if (ev.type === "tool_start") {
           setStatus(`Step ${ev.step}: running ${ev.tool}...`, true);
+        } else if (ev.type === "tool_progress") {
+          setStatus(`Step ${ev.step}: ${ev.message}`, true);
+          updateProg(ev.message);
         } else if (ev.type === "tool_end") {
           const tag = ev.ok ? "OK" : "ERR";
           logAct(`  [${tag}] ${ev.tool}(${JSON.stringify(ev.arguments)})`, ev.ok ? "act-ok" : "act-err");
@@ -1230,12 +1595,15 @@ async function startStream(payload, displayPrompt) {
           const tag = ev.cancelled ? "cancelled · " : "";
           const summary = `${tag}${ev.steps} steps · ${ev.latency_s}s · ${ev.avg_tok_per_s} tok/s · ${ev.tool_call_count} tool calls`;
           metaEl.textContent = summary;
+          actSum.textContent = `Activity log · ${ev.steps} steps · ${ev.tool_call_count} tools · ${ev.latency_s}s`;
+          actWrap.open = false;
           setStatus(ev.cancelled ? "Cancelled — ready" : "Idle — ready", false, summary);
           if (ev.state) renderState(ev.state);
         } else if (ev.type === "error") {
           logAct("ERROR: " + ev.message, "act-err");
           ansEl.textContent = "Error: " + ev.message;
           metaEl.textContent = "error";
+          actSum.textContent = "Activity log (error)";
           setStatus("Error — ready", false);
         }
       }
@@ -1298,8 +1666,24 @@ document.getElementById("promptInput").addEventListener("keydown", (e) => {
   }
 });
 
-document.getElementById("recipeModal").addEventListener("click", (e) => {
-  if (e.target.id === "recipeModal") closeRecipeModal();
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    document.getElementById("promptInput").focus();
+  } else if (e.key === "Escape") {
+    const openModal = document.querySelector(".modal-backdrop.open");
+    if (openModal) {
+      closeAllModals();
+    } else if (busy) {
+      cancelActiveRun();
+    }
+  }
+});
+
+document.querySelectorAll(".modal-backdrop").forEach(backdrop => {
+  backdrop.addEventListener("click", (e) => {
+    if (e.target === backdrop) closeAllModals();
+  });
 });
 
 loadState();

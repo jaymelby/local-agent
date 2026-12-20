@@ -316,6 +316,8 @@ def main() -> None:
                 )
             elif etype == "tool_start":
                 _start_status(f"[yellow]Step {step}: running {ev.get('tool')}...[/yellow]")
+            elif etype == "tool_progress":
+                _start_status(f"[yellow]Step {step}: {ev.get('message')}[/yellow]")
             elif etype == "tool_end":
                 _stop_status()
                 tag = "[green]OK[/green]" if ev.get("ok") else "[red]ERR[/red]"

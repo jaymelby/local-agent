@@ -93,6 +93,7 @@ class FilesystemTools:
         self.max_list_entries = max_list_entries
         self.planned_actions: list[dict[str, Any]] = []
         self.executed_ops: list[dict[str, Any]] = []
+        self.on_progress: Callable[[str], None] | None = None
 
     def specs(self) -> list[ToolSpec]:
         return [
@@ -943,8 +944,12 @@ class FilesystemTools:
         copied_bytes = 0
         skipped_existing = 0
         errors: list[str] = []
+        total_files = len(to_copy)
 
-        for rel, expected_sz in to_copy:
+        if self.on_progress and total_files > 0:
+            self.on_progress(f"Starting copy of {total_files} file(s) ({_human_size(total_bytes)})...")
+
+        for idx, (rel, expected_sz) in enumerate(to_copy, start=1):
             src_file = src / Path(rel)
             try:
                 dst_file = self.guard.resolve_path(dst / Path(rel), must_exist=False)
@@ -966,6 +971,11 @@ class FilesystemTools:
                         "existed_before": False,
                     }
                 )
+                if self.on_progress and (idx == 1 or idx == total_files or idx % 5 == 0 or expected_sz >= 50 * 1024 * 1024):
+                    fname = Path(rel).name
+                    self.on_progress(
+                        f"Copying {copied_count}/{total_files} files ({_human_size(copied_bytes)} / {_human_size(total_bytes)}) — {fname}"
+                    )
             except Exception as exc:
                 errors.append(f"{rel}: {type(exc).__name__}: {exc}")
 

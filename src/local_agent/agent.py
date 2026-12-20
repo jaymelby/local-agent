@@ -89,6 +89,7 @@ class LocalAgent:
             else None
         )
         self.llm = LocalLLMClient(config)
+        self._active_progress_cb: Callable[[str], None] | None = None
         self._conversation: list[dict[str, Any]] = []
 
         specs = list(self.fs_tools.specs())
@@ -174,7 +175,9 @@ class LocalAgent:
             raise NotADirectoryError(f"Not a directory: '{args.get('path')}'")
         top_k = max(1, min(int(args.get("top_k", 6)), 12))
         try:
-            return self.semantic.search(query, target, self.guard, top_k=top_k)
+            return self.semantic.search(
+                query, target, self.guard, top_k=top_k, on_progress=self._active_progress_cb
+            )
         except Exception as exc:
             return {
                 "error": (
@@ -348,6 +351,14 @@ class LocalAgent:
                             "arguments": tc.arguments,
                         }
                     )
+                    progress_cb: Callable[[str], None] | None = lambda msg, s=step, tname=tc.name: emit(
+                        {"type": "tool_progress", "step": s, "tool": tname, "message": msg}
+                    )
+                    self.fs_tools.on_progress = progress_cb
+                    self._active_progress_cb = progress_cb
+                else:
+                    self.fs_tools.on_progress = None
+                    self._active_progress_cb = None
                 spec = self._tool_map.get(tc.name)
                 blocked_by_safety = False
                 ok = True

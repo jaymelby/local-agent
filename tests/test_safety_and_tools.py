@@ -877,3 +877,86 @@ def test_semantic_index_incremental_caching_and_ranking(tmp_path: Path) -> None:
     assert r2["index_stats"]["newly_indexed"] == 0
     assert r2["index_stats"]["cached_unchanged"] >= 8
     assert r2["results"][0]["path"] == "backup_script.py"
+
+
+def test_ux_progress_callbacks_health_payload_and_ui_markup(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    from local_agent.config import AgentConfig
+    from local_agent.history import HistoryStore
+    from local_agent.semantic import SemanticIndex
+    from local_agent.web import create_app
+
+    # 1. copy_missing_files emits live progress strings
+    src = tmp_path / "src_dir"
+    dst = tmp_path / "dst_dir"
+    src.mkdir()
+    dst.mkdir()
+    (src / "a.txt").write_text("alpha", encoding="utf-8")
+    (src / "b.txt").write_text("beta", encoding="utf-8")
+
+    guard = PathGuard([src, dst])
+    fs_tools = FilesystemTools(guard, dry_run=False)
+    copy_msgs: list[str] = []
+    fs_tools.on_progress = copy_msgs.append
+    res = fs_tools.copy_missing_files({"source": str(src), "destination": str(dst)})
+    assert res["files_copied"] == 2
+    assert any("Copying 1/2" in m for m in copy_msgs)
+    assert any("Copying 2/2" in m for m in copy_msgs)
+
+    # 2. SemanticIndex.search emits indexing & search progress strings
+    sem_msgs: list[str] = []
+    idx = SemanticIndex(tmp_path / "sem_prog.db", embed_fn=lambda texts: [[1.0, 0.2] for _ in texts])
+    idx.search("alpha", src, guard, top_k=2, on_progress=sem_msgs.append)
+    assert any("Indexing" in m for m in sem_msgs)
+    assert any("Searching" in m for m in sem_msgs)
+
+    # 3. Web UI /api/state health payload, /api/undo dry-run preview, and inline modal markup
+    sandbox = seed_sandbox(tmp_path / "sandbox", reset=True)
+    hist_path = tmp_path / "hist.json"
+    cfg = AgentConfig(
+        allowed_roots=[sandbox],
+        history_file=hist_path,
+        enable_windows_tools=False,
+        enable_browser_tools=False,
+    )
+    app, state = create_app(cfg, profiles_file=tmp_path / "profiles.json")
+    client = TestClient(app)
+    hdrs = {"X-Local-Agent-Token": state.token}
+
+    r_state = client.get("/api/state")
+    assert r_state.status_code == 200
+    payload = r_state.json()
+    assert "health" in payload
+    assert set(payload["health"].keys()) >= {
+        "llm_connected",
+        "model_count",
+        "embeddings_available",
+        "browser_enabled",
+    }
+    assert payload["health"]["browser_enabled"] is False
+    assert "embedding_model" in payload
+
+    # Verify UI markup has all 6 UX upgrades and zero native blocking dialogs
+    html = client.get("/").text
+    for marker in ("healthStrip", "activity-wrap", "undoModal", "dialogModal", "toastStack", "side-group"):
+        assert marker in html
+    assert "window.prompt(" not in html
+    assert "window.confirm(" not in html
+    assert "window.alert(" not in html
+
+    # Verify /api/undo dry_run preview leaves file intact until confirmed
+    sb_tools = FilesystemTools(PathGuard([sandbox]), dry_run=False)
+    sb_tools.create_dir({"path": "undo_preview_folder"})
+    HistoryStore(hist_path).record_run("mkdir test", [sandbox], sb_tools.executed_ops)
+    assert (sandbox / "undo_preview_folder").is_dir()
+
+    r_prev = client.post("/api/undo", headers=hdrs, json={"dry_run": True})
+    assert r_prev.status_code == 200
+    assert r_prev.json()["ok"] is True
+    assert r_prev.json()["dry_run"] is True
+    assert (sandbox / "undo_preview_folder").is_dir()
+
+    r_exec = client.post("/api/undo", headers=hdrs, json={"dry_run": False})
+    assert r_exec.status_code == 200
+    assert r_exec.json()["ok"] is True
+    assert not (sandbox / "undo_preview_folder").exists()

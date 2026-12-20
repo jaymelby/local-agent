@@ -121,6 +121,7 @@ class SemanticIndex:
         guard: PathGuard,
         *,
         max_files: int = 150,
+        on_progress: Callable[[str], None] | None = None,
     ) -> dict[str, int]:
         """Incrementally index new or modified documents under root."""
         candidates: list[Path] = []
@@ -152,7 +153,8 @@ class SemanticIndex:
                     for row in conn.execute("SELECT path, mtime, size, model FROM files")
                 }
 
-                for p in candidates:
+                total_cand = len(candidates)
+                for idx_c, p in enumerate(candidates, start=1):
                     key = str(p.resolve())
                     try:
                         st = p.stat()
@@ -167,6 +169,9 @@ class SemanticIndex:
                     ):
                         skipped_cached += 1
                         continue
+
+                    if on_progress:
+                        on_progress(f"Indexing {idx_c}/{total_cand} docs — {p.name}")
 
                     # Extract text
                     try:
@@ -224,8 +229,11 @@ class SemanticIndex:
         guard: PathGuard,
         *,
         top_k: int = 6,
+        on_progress: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
-        index_stats = self.index_directory(root, guard)
+        index_stats = self.index_directory(root, guard, on_progress=on_progress)
+        if on_progress:
+            on_progress(f"Searching {index_stats['files_considered']} indexed docs...")
         q_vec = self._embed_batch([self._apply_prefix(query, is_query=True)])[0]
         root_resolved = root.resolve()
 
