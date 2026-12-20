@@ -9,4 +9,5 @@ Safely audit a primary folder against a backup folder and copy over only missing
    - Every missing folder/item (with file count and size)
    - Any extra items that exist only in Backup (do NOT delete them)
    - Any size mismatches
-4. If there are missing files and enough free space on Backup, call `copy_missing_files` to copy them over (never overwriting or deleting anything) so the user can review and click **Approve** in the approval card.
+4. If there are missing files and enough free space on Backup, call `copy_missing_files` (never overwriting or deleting anything). The UI automatically prompts the user for approval before execution runs.
+5. Once `copy_missing_files` finishes, simply report the verified result (`files_copied`, `copied_size`, `errors`) — do NOT ask the user to click Approve again if `status` is already `"copied"`.
