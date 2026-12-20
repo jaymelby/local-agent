@@ -1,0 +1,28 @@
+[project]
+name = "local-agent"
+version = "0.1.0"
+description = "Safe local file-management and Windows computer-use harness for LM Studio / Ollama models"
+readme = "README.md"
+authors = [
+    { name = "jaymelby" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "httpx>=0.29.0",
+    "openai>=3.74.1",
+    "psutil>=7.2.2",
+    "rich>=15.0.0",
+    "send2trash>=2.2.0",
+]
+
+[project.scripts]
+local-agent = "local_agent.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11.8,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

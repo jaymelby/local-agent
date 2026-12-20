@@ -1,0 +1,16 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.pytest_cache/
+
+# Virtual environments
+.venv/
+
+# Local runtime state, test sandbox, and raw benchmark outputs (may include local paths/window titles)
+.local_agent_history.json
+benchmark_*.json
+sandbox/

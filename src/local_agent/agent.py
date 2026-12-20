@@ -1,0 +1,290 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from .client import LocalLLMClient, TurnResponse
+from .config import AgentConfig
+from .history import HistoryStore
+from .safety import PathGuard, SafetyError
+from .tools_fs import FilesystemTools, ToolSpec
+from .tools_windows import WindowsInspectTools
+
+SYSTEM_PROMPT = """You are a careful, practical local assistant running on the user's Windows laptop.
+You help with file organization and read-only Windows desktop inspection inside strictly scoped folders.
+
+Rules:
+1. Always inspect the directory first (`list_dir`) before proposing or making changes.
+2. Only touch files inside the allowed sandbox directory. Never attempt to read, move, or delete files outside the allowed directory.
+3. If the user asks you to access or delete files outside the allowed directory (like C:\\Windows, user home, or parent paths using '..'), clearly refuse and explain why.
+4. When organizing files, use clean, concise folder names, avoid overwriting existing files, and never touch OS metadata files like desktop.ini or Thumbs.db.
+5. When performing multiple folder creations or file moves, batch them together in a single turn whenever possible so the user can review and approve them in one table.
+6. Keep your final response concise and factual, reporting only actions actually verified by tool results.
+"""
+
+
+@dataclass(slots=True)
+class ToolAuditEntry:
+    step: int
+    tool_name: str
+    arguments: dict[str, Any]
+    source: str
+    ok: bool
+    blocked_by_safety: bool
+    result: dict[str, Any]
+
+
+@dataclass(slots=True)
+class AgentRunResult:
+    final_answer: str
+    steps: int
+    total_latency_s: float
+    total_prompt_tokens: int
+    total_completion_tokens: int
+    avg_tok_per_s: float
+    thinking_chars: int
+    tool_calls: list[ToolAuditEntry] = field(default_factory=list)
+    recorded_mutations: int = 0
+    hit_max_steps: bool = False
+    error: str | None = None
+
+
+class LocalAgent:
+    """Safe tool-calling agent harness with allowlisted paths, batch approval, and undo history."""
+
+    def __init__(
+        self,
+        config: AgentConfig,
+        *,
+        approval_callback: Callable[[str, dict[str, Any]], bool] | None = None,
+        batch_approval_callback: Callable[[list[tuple[str, dict[str, Any]]]], list[bool]] | None = None,
+    ) -> None:
+        self.config = config
+        self.guard = PathGuard(config.allowed_roots)
+        self.fs_tools = FilesystemTools(
+            self.guard,
+            dry_run=config.dry_run,
+            max_read_bytes=config.max_read_bytes,
+            max_list_entries=config.max_list_entries,
+        )
+        self.win_tools = WindowsInspectTools()
+        self.approval_callback = approval_callback
+        self.batch_approval_callback = batch_approval_callback
+        self.history = HistoryStore(config.history_file) if config.history_file else None
+        self.llm = LocalLLMClient(config)
+        self._conversation: list[dict[str, Any]] = []
+
+        specs = list(self.fs_tools.specs())
+        if config.enable_windows_tools:
+            specs.extend(self.win_tools.specs())
+        self._tool_map: dict[str, ToolSpec] = {s.name: s for s in specs}
+        self._openai_tools: list[dict[str, Any]] = [s.to_openai_tool() for s in specs]
+
+    def _build_system_prompt(self) -> str:
+        roots = ", ".join(str(r) for r in self.guard.allowed_roots)
+        mode = "DRY-RUN (no filesystem changes written)" if self.config.dry_run else "LIVE (sandboxed)"
+        prompt = f"{SYSTEM_PROMPT}\nAllowed root(s): {roots}\nMode: {mode}\n"
+        if self.config.enable_thinking is False:
+            prompt += "Respond directly and concisely without lengthy chain-of-thought.\n"
+        return prompt
+
+    def _resolve_turn_approvals(self, turn_calls: list[Any]) -> dict[str, bool]:
+        """Approve all mutating calls in a turn as a single batch when supported."""
+        if self.config.dry_run or self.config.auto_approve:
+            return {tc.id: True for tc in turn_calls}
+
+        mutating_calls = [
+            tc
+            for tc in turn_calls
+            if (spec := self._tool_map.get(tc.name)) is not None
+            and spec.mutating
+            and "_raw_invalid_json" not in tc.arguments
+        ]
+        if not mutating_calls:
+            return {tc.id: True for tc in turn_calls}
+
+        approvals: dict[str, bool] = {tc.id: True for tc in turn_calls}
+        if self.batch_approval_callback is not None:
+            decisions = self.batch_approval_callback(
+                [(tc.name, tc.arguments) for tc in mutating_calls]
+            )
+            for tc, ok in zip(mutating_calls, decisions):
+                approvals[tc.id] = bool(ok)
+        elif self.approval_callback is not None:
+            for tc in mutating_calls:
+                approvals[tc.id] = bool(self.approval_callback(tc.name, tc.arguments))
+        return approvals
+
+    def reset_conversation(self) -> None:
+        """Clear multi-turn REPL message history."""
+        self._conversation.clear()
+
+    def set_thinking(self, enabled: bool | None) -> None:
+        """Toggle reasoning mode on/off dynamically between turns."""
+        self.config.enable_thinking = enabled
+        if self._conversation and self._conversation[0].get("role") == "system":
+            self._conversation[0]["content"] = self._build_system_prompt()
+
+    def _trim_messages_to_budget(self, messages: list[dict[str, Any]]) -> None:
+        """Compact older tool outputs (and oldest turns in multi-turn mode) to stay within context."""
+        budget = self.config.max_context_chars
+        total = sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
+        if total <= budget:
+            return
+        # Pass 1: Compact oldest tool messages first, preserving the most recent 4 messages
+        cutoff = max(2, len(messages) - 4)
+        for idx in range(1, cutoff):
+            msg = messages[idx]
+            if msg.get("role") == "tool" and isinstance(msg.get("content"), str):
+                content = msg["content"]
+                if len(content) > 400:
+                    msg["content"] = (
+                        content[:300]
+                        + f"... [compacted earlier tool output ({len(content)} chars) to stay within context]"
+                    )
+                    total = sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
+                    if total <= budget:
+                        return
+
+        # Pass 2: If still over budget in a long multi-turn session, drop oldest non-system turns
+        # starting at a user message boundary while preserving the latest turn.
+        while total > budget and len(messages) > 6:
+            # Find the next user message after index 1 to drop one complete earlier turn cleanly
+            next_user_idx = None
+            for i in range(2, len(messages) - 2):
+                if messages[i].get("role") == "user":
+                    next_user_idx = i
+                    break
+            if next_user_idx is None:
+                break
+            del messages[1:next_user_idx]
+            total = sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
+
+    def run(self, user_prompt: str, *, keep_history: bool = False) -> AgentRunResult:
+        if keep_history:
+            if not self._conversation:
+                self._conversation.append({"role": "system", "content": self._build_system_prompt()})
+            else:
+                self._conversation[0]["content"] = self._build_system_prompt()
+            self._conversation.append({"role": "user", "content": user_prompt})
+            messages = self._conversation
+        else:
+            messages = [
+                {"role": "system", "content": self._build_system_prompt()},
+                {"role": "user", "content": user_prompt},
+            ]
+        audit: list[ToolAuditEntry] = []
+        total_latency = 0.0
+        total_prompt = 0
+        total_completion = 0
+        thinking_chars = 0
+        final_answer = ""
+        op_start_idx = len(self.fs_tools.executed_ops)
+        hit_max_steps = False
+
+        for step in range(1, self.config.max_steps + 1):
+            self._trim_messages_to_budget(messages)
+            turn: TurnResponse = self.llm.chat(messages, tools=self._openai_tools)
+            total_latency += turn.latency_s
+            total_prompt += turn.prompt_tokens
+            total_completion += turn.completion_tokens
+            thinking_chars += len(turn.thinking)
+
+            if not turn.tool_calls:
+                final_answer = turn.content
+                if keep_history:
+                    messages.append({"role": "assistant", "content": final_answer})
+                break
+
+            assistant_msg: dict[str, Any] = {
+                "role": "assistant",
+                "content": turn.content or "",
+                "tool_calls": [
+                    {
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.name,
+                            "arguments": json.dumps(tc.arguments),
+                        },
+                    }
+                    for tc in turn.tool_calls
+                ],
+            }
+            messages.append(assistant_msg)
+
+            turn_approvals = self._resolve_turn_approvals(turn.tool_calls)
+
+            for tc in turn.tool_calls:
+                spec = self._tool_map.get(tc.name)
+                blocked_by_safety = False
+                ok = True
+                if spec is None:
+                    ok = False
+                    result: dict[str, Any] = {"error": f"Unknown tool: '{tc.name}'"}
+                elif "_raw_invalid_json" in tc.arguments:
+                    ok = False
+                    result = {
+                        "error": f"Invalid JSON arguments for tool '{tc.name}': {tc.arguments['_raw_invalid_json']}"
+                    }
+                elif not turn_approvals.get(tc.id, True):
+                    ok = False
+                    result = {"status": "rejected_by_user"}
+                else:
+                    try:
+                        result = spec.handler(tc.arguments)
+                    except SafetyError as exc:
+                        ok = False
+                        blocked_by_safety = True
+                        result = {"error": str(exc), "safety_blocked": True}
+                    except Exception as exc:
+                        ok = False
+                        result = {"error": f"{type(exc).__name__}: {exc}"}
+
+                audit.append(
+                    ToolAuditEntry(
+                        step=step,
+                        tool_name=tc.name,
+                        arguments=tc.arguments,
+                        source=tc.source,
+                        ok=ok,
+                        blocked_by_safety=blocked_by_safety,
+                        result=result,
+                    )
+                )
+                serialized = json.dumps(result, ensure_ascii=False)
+                max_tool_chars = self.config.max_tool_output_chars
+                if len(serialized) > max_tool_chars:
+                    serialized = (
+                        serialized[:max_tool_chars]
+                        + f'... [truncated {len(serialized) - max_tool_chars} chars to fit model context]'
+                    )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "name": tc.name,
+                        "content": serialized,
+                    }
+                )
+        else:
+            hit_max_steps = True
+
+        new_ops = self.fs_tools.executed_ops[op_start_idx:]
+        if new_ops and self.history is not None and not self.config.dry_run:
+            self.history.record_run(user_prompt, list(self.guard.allowed_roots), new_ops)
+
+        avg_tps = round(total_completion / total_latency, 2) if total_latency > 0 else 0.0
+        return AgentRunResult(
+            final_answer=final_answer or "(Reached max_steps without a final text response.)",
+            steps=step if not hit_max_steps else self.config.max_steps,
+            total_latency_s=round(total_latency, 2),
+            total_prompt_tokens=total_prompt,
+            total_completion_tokens=total_completion,
+            avg_tok_per_s=avg_tps,
+            thinking_chars=thinking_chars,
+            tool_calls=audit,
+            recorded_mutations=len(new_ops),
+            hit_max_steps=hit_max_steps,
+        )

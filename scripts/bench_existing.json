@@ -1,0 +1,17 @@
+[
+  {
+    "label": "gemma-4-12b-qat (no-think)",
+    "model_key": "google/gemma-4-12b-qat",
+    "enable_thinking": false
+  },
+  {
+    "label": "qwen3.5-9b (no-think)",
+    "model_key": "qwen/qwen3.5-9b",
+    "enable_thinking": false
+  },
+  {
+    "label": "lfm2-24b-a2b (default)",
+    "model_key": "liquid/lfm2-24b-a2b",
+    "enable_thinking": null
+  }
+]

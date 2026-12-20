@@ -1,0 +1,22 @@
+[
+  {
+    "label": "nemotron-3.5-bolt-e4b (no-think)",
+    "model_key": "nemotron-3.5-bolt-e4b-artemis",
+    "enable_thinking": false
+  },
+  {
+    "label": "ornith-1.5-9b (no-think)",
+    "model_key": "ornith-1.5-9b",
+    "enable_thinking": false
+  },
+  {
+    "label": "ornith-1.5-9b (thinking)",
+    "model_key": "ornith-1.5-9b",
+    "enable_thinking": true
+  },
+  {
+    "label": "gemma-4-12b-qat (true no-think)",
+    "model_key": "google/gemma-4-12b-qat",
+    "enable_thinking": false
+  }
+]
