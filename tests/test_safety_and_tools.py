@@ -843,3 +843,37 @@ def test_workspace_profiles_save_note_and_playwriter_bridge(tmp_path: Path) -> N
 
     # Delete profile
     assert client.delete("/api/profiles/Dual%20Sync", headers=hdrs).status_code == 200
+
+
+def test_semantic_index_incremental_caching_and_ranking(tmp_path: Path) -> None:
+    from local_agent.semantic import SemanticIndex
+
+    sandbox = seed_sandbox(tmp_path / "sandbox", reset=True)
+    guard = PathGuard([sandbox])
+
+    # Deterministic 3D toy embeddings: [finance, travel, coding]
+    def fake_embed(texts: list[str]) -> list[list[float]]:
+        vecs: list[list[float]] = []
+        for t in texts:
+            low = t.lower()
+            v = [
+                float(sum(low.count(w) for w in ("invoice", "receipt", "budget", "amount", "coffee", "$"))) + 0.01,
+                float(sum(low.count(w) for w in ("banff", "trip", "photo", "camera", "outdoor", "vacation"))) + 0.01,
+                float(sum(low.count(w) for w in ("python", "import", "backup", "pathlib", "script"))) + 0.01,
+            ]
+            vecs.append(v)
+        return vecs
+
+    idx = SemanticIndex(tmp_path / "idx.db", embed_fn=fake_embed)
+
+    # Pass 1: indexes all supported files and ranks vacation_photo_info.txt #1 for travel query
+    r1 = idx.search("outdoor camera vacation trip", sandbox, guard, top_k=3)
+    assert r1["index_stats"]["newly_indexed"] >= 8
+    assert r1["index_stats"]["cached_unchanged"] == 0
+    assert r1["results"][0]["path"] == "vacation_photo_info.txt"
+
+    # Pass 2: all unchanged files are served from SQLite cache (0 newly indexed)
+    r2 = idx.search("python backup script", sandbox, guard, top_k=3)
+    assert r2["index_stats"]["newly_indexed"] == 0
+    assert r2["index_stats"]["cached_unchanged"] >= 8
+    assert r2["results"][0]["path"] == "backup_script.py"

@@ -9,6 +9,7 @@ from .client import LocalLLMClient, RunCancelledError, TurnResponse
 from .config import AgentConfig
 from .history import HistoryStore
 from .safety import PathGuard, SafetyError
+from .semantic import SemanticIndex
 from .tools_browser import PlaywriterBrowserTools
 from .tools_fs import FilesystemTools, ToolSpec
 from .tools_windows import WindowsInspectTools
@@ -77,10 +78,50 @@ class LocalAgent:
         self.batch_approval_callback = batch_approval_callback
         self.on_event = on_event
         self.history = HistoryStore(config.history_file) if config.history_file else None
+        self.semantic = (
+            SemanticIndex(
+                config.index_file,
+                base_url=config.base_url,
+                api_key=config.api_key,
+                embedding_model=config.embedding_model,
+            )
+            if config.index_file
+            else None
+        )
         self.llm = LocalLLMClient(config)
         self._conversation: list[dict[str, Any]] = []
 
         specs = list(self.fs_tools.specs())
+        if self.semantic is not None:
+            specs.append(
+                ToolSpec(
+                    name="semantic_search_files",
+                    description=(
+                        "Conceptually search text, Markdown, CSV, PDF (with OCR), DOCX, XLSX, and PPTX files "
+                        "using local vector embeddings (cached in SQLite). Great when exact keywords might not match."
+                    ),
+                    parameters={
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "type": "string",
+                                "description": "Natural-language concept or question to search for.",
+                            },
+                            "path": {
+                                "type": "string",
+                                "description": "Allowed directory to search (default '.').",
+                            },
+                            "top_k": {
+                                "type": "integer",
+                                "description": "Number of top matching excerpts to return (default 6, max 12).",
+                            },
+                        },
+                        "required": ["query"],
+                    },
+                    mutating=False,
+                    handler=self._semantic_search_files,
+                )
+            )
         if config.enable_windows_tools:
             specs.extend(self.win_tools.specs())
         if self.browser_tools is not None:
@@ -122,6 +163,27 @@ class LocalAgent:
             for tc in mutating_calls:
                 approvals[tc.id] = bool(self.approval_callback(tc.name, tc.arguments))
         return approvals
+
+    def _semantic_search_files(self, args: dict[str, Any]) -> dict[str, Any]:
+        assert self.semantic is not None
+        query = str(args.get("query", "")).strip()
+        if not query:
+            raise ValueError("query is required.")
+        target = self.guard.resolve_path(args.get("path", "."), must_exist=True)
+        if not target.is_dir():
+            raise NotADirectoryError(f"Not a directory: '{args.get('path')}'")
+        top_k = max(1, min(int(args.get("top_k", 6)), 12))
+        try:
+            return self.semantic.search(query, target, self.guard, top_k=top_k)
+        except Exception as exc:
+            return {
+                "error": (
+                    f"Semantic search unavailable ({type(exc).__name__}: {exc}). "
+                    f"Load '{self.config.embedding_model}' in LM Studio (`lms load {self.config.embedding_model} -y`) "
+                    "or fall back to `search_in_files` for exact keyword search."
+                ),
+                "results": [],
+            }
 
     def reset_conversation(self) -> None:
         """Clear multi-turn REPL message history."""

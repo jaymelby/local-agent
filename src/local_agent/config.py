@@ -25,7 +25,9 @@ class AgentConfig:
     max_list_entries: int = 120
     max_tool_output_chars: int = 6_000
     max_context_chars: int = 28_000
+    embedding_model: str = "text-embedding-nomic-embed-text-v1.5"
     history_file: Path | None = None
+    index_file: Path | None = None
 
     def __post_init__(self) -> None:
         if not self.allowed_roots:
@@ -37,3 +39,7 @@ class AgentConfig:
             self.history_file = (Path.cwd() / ".local_agent_history.json").resolve()
         else:
             self.history_file = Path(self.history_file).expanduser().resolve()
+        if self.index_file is None:
+            self.index_file = (Path.cwd() / ".local_agent_index.db").resolve()
+        else:
+            self.index_file = Path(self.index_file).expanduser().resolve()
