@@ -69,7 +69,10 @@ class PathGuard:
                 or "\n" in raw_str
                 or "\r" in raw_str
                 or raw_str.startswith(("\\\\.\\", "\\\\?\\", "//./", "//?/"))
-                or any(bad in raw_str for bad in ('"', "”", "“", "<|", "|>", "<tool_call>"))
+                or any(
+                    bad in raw_str
+                    for bad in ('"', "<|", "|>", "<tool_call>", "move_or_rename(", "create_dir(", "trash_file(")
+                )
             ):
                 raise SafetyError(f"Unsafe path syntax blocked: '{raw_str}'")
             p = Path(raw_str)

@@ -35,6 +35,10 @@ def test_path_guard_blocks_traversal_and_outside_paths(tmp_path: Path) -> None:
     with pytest.raises(SafetyError):
         guard.resolve_path('finance/receipt.txt”), move_or_rename(source=')
 
+    # Legitimate Unicode curly quotes in book/media titles should be allowed
+    book = guard.resolve_path("World War I - The \u201cGreat War\u201d.mp3")
+    assert book.parent == sandbox.resolve()
+
 
 def test_filesystem_tools_dry_run_and_live_ops(tmp_path: Path) -> None:
     sandbox = seed_sandbox(tmp_path / "sandbox", reset=True)

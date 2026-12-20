@@ -943,11 +943,11 @@ class FilesystemTools:
 
         for rel, expected_sz in to_copy:
             src_file = src / Path(rel)
-            dst_file = self.guard.resolve_path(dst / Path(rel), must_exist=False)
-            if dst_file.exists():
-                skipped_existing += 1
-                continue
             try:
+                dst_file = self.guard.resolve_path(dst / Path(rel), must_exist=False)
+                if dst_file.exists():
+                    skipped_existing += 1
+                    continue
                 dst_file.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(str(src_file), str(dst_file))
                 actual_sz = dst_file.stat().st_size
