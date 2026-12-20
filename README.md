@@ -110,6 +110,7 @@ uv run local-agent `
 - **Recycle Bin only:** `trash_file` uses `send2trash` (OS Recycle Bin) — there is no permanent delete tool, and allowed root folders can never be moved or trashed.
 - **No silent overwrites:** `move_or_rename` and `write_text_file` refuse to overwrite existing files by default; newly created files from `write_text_file` are tracked for `--undo`.
 - **Offline document & archive intelligence:** `read_document` extracts text and tables locally from `.pdf`, `.docx`, `.xlsx`, and `.pptx`; `search_in_files` searches across text & Office/PDF documents; `inspect_zip` + `find_near_duplicates` verify 100%-extracted `.zip` archives and `(1)`/same-size duplicate installers before recommending Recycle Bin cleanup.
+- **Multi-root NAS / backup folder sync:** Add multiple Allowed Folders in the Web UI (or via repeatable `--root` flags), use `compare_directories` for fast parallel diffs + destination free-space checks, and `copy_missing_files` (or the `nas-backup-sync` recipe) for approval-gated, copy-only syncing that never overwrites or deletes existing files.
 - **Safe Windows desktop & clipboard bridge:** `list_open_windows`, `inspect_window_ui`, and `read_clipboard` are read-only; `write_clipboard` and `open_path` require approval, and `open_path` blocks direct execution of `.exe`/`.msi`/script files (allowing safe Explorer reveal instead).
 
 ---

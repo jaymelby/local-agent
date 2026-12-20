@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -332,6 +334,60 @@ class FilesystemTools:
                 },
                 mutating=True,
                 handler=self.trash_file,
+            ),
+            ToolSpec(
+                name="compare_directories",
+                description=(
+                    "Fast, read-only recursive comparison between two allowed directories (e.g. a primary NAS folder "
+                    "and a backup SSD folder). Reports destination free space, missing files grouped by top-level folder, "
+                    "extra files only in destination, and any size mismatches."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "source": {
+                            "type": "string",
+                            "description": "Primary/source directory path (must be inside allowed roots).",
+                        },
+                        "destination": {
+                            "type": "string",
+                            "description": "Backup/destination directory path (must be inside allowed roots).",
+                        },
+                    },
+                    "required": ["source", "destination"],
+                },
+                mutating=False,
+                handler=self.compare_directories,
+            ),
+            ToolSpec(
+                name="copy_missing_files",
+                description=(
+                    "Safely copy files that exist in source but are missing in destination (non-destructive copy-only: "
+                    "never overwrites existing files and never deletes anything). Checks destination free disk space first."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "source": {
+                            "type": "string",
+                            "description": "Primary/source directory path (must be inside allowed roots).",
+                        },
+                        "destination": {
+                            "type": "string",
+                            "description": "Backup/destination directory path (must be inside allowed roots).",
+                        },
+                        "include_items": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": (
+                                "Optional list of top-level folder/file names to copy (omit to copy all missing files)."
+                            ),
+                        },
+                    },
+                    "required": ["source", "destination"],
+                },
+                mutating=True,
+                handler=self.copy_missing_files,
             ),
         ]
 
@@ -718,3 +774,205 @@ class FilesystemTools:
         send2trash(str(target))
         self.executed_ops.append({"action": "trash_file", "path": str(target)})
         return {"status": "trashed_to_recycle_bin", **action}
+
+    def _fast_scan_tree(self, root: Path) -> tuple[dict[str, tuple[str, int]], int]:
+        """Parallel os.scandir() tree walk optimized for fast NAS/SMB directory diffs."""
+        files: dict[str, tuple[str, int]] = {}
+        top_dirs: list[str] = []
+        with os.scandir(root) as it:
+            for entry in it:
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        top_dirs.append(entry.path)
+                    elif entry.is_file(follow_symlinks=False):
+                        if self.guard.is_protected_os_file(Path(entry.path)):
+                            continue
+                        sz = entry.stat(follow_symlinks=False).st_size
+                        files[entry.name.lower()] = (entry.name, sz)
+                except OSError:
+                    continue
+
+        prefix_len = len(str(root).rstrip("\\/")) + 1
+
+        def walk_sub(sub_path: str) -> dict[str, tuple[str, int]]:
+            local: dict[str, tuple[str, int]] = {}
+            stack = [sub_path]
+            while stack:
+                cur = stack.pop()
+                try:
+                    with os.scandir(cur) as it:
+                        for entry in it:
+                            try:
+                                if entry.is_dir(follow_symlinks=False):
+                                    stack.append(entry.path)
+                                elif entry.is_file(follow_symlinks=False):
+                                    if self.guard.is_protected_os_file(Path(entry.path)):
+                                        continue
+                                    rel = entry.path[prefix_len:].replace("\\", "/")
+                                    sz = entry.stat(follow_symlinks=False).st_size
+                                    local[rel.lower()] = (rel, sz)
+                            except OSError:
+                                continue
+                except OSError:
+                    continue
+            return local
+
+        if top_dirs:
+            workers = min(12, max(2, len(top_dirs)))
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                for chunk in ex.map(walk_sub, top_dirs):
+                    files.update(chunk)
+        return files, len(top_dirs)
+
+    def compare_directories(self, args: dict[str, Any]) -> dict[str, Any]:
+        src = self.guard.resolve_path(args["source"], must_exist=True)
+        dst = self.guard.resolve_path(args["destination"], must_exist=True)
+        if not src.is_dir():
+            raise NotADirectoryError(f"Source is not a directory: '{args['source']}'")
+        if not dst.is_dir():
+            raise NotADirectoryError(f"Destination is not a directory: '{args['destination']}'")
+        if src == dst:
+            raise ValueError("Source and destination must be different directories.")
+
+        src_files, src_dirs = self._fast_scan_tree(src)
+        dst_files, dst_dirs = self._fast_scan_tree(dst)
+
+        missing = [src_files[k] for k in sorted(src_files.keys() - dst_files.keys())]
+        extra = [dst_files[k] for k in sorted(dst_files.keys() - src_files.keys())]
+        size_mismatches = []
+        for k in sorted(src_files.keys() & dst_files.keys()):
+            s_rel, s_sz = src_files[k]
+            _d_rel, d_sz = dst_files[k]
+            if s_sz != d_sz:
+                size_mismatches.append(
+                    {"path": s_rel, "source_size": _human_size(s_sz), "destination_size": _human_size(d_sz)}
+                )
+
+        def group_top(items: list[tuple[str, int]]) -> list[dict[str, Any]]:
+            g: dict[str, list[int]] = {}
+            for rel, sz in items:
+                top = rel.split("/")[0]
+                slot = g.setdefault(top, [0, 0])
+                slot[0] += 1
+                slot[1] += max(sz, 0)
+            return [
+                {"item": top, "files": cnt, "size": _human_size(tot)}
+                for top, (cnt, tot) in sorted(g.items(), key=lambda x: x[0].lower())
+            ]
+
+        missing_bytes = sum(s for _, s in missing)
+        extra_bytes = sum(s for _, s in extra)
+        dst_usage = shutil.disk_usage(dst)
+        missing_grouped = group_top(missing)
+        extra_grouped = group_top(extra)
+
+        return {
+            "source": str(src),
+            "destination": str(dst),
+            "source_summary": {
+                "files": len(src_files),
+                "top_level_folders": src_dirs,
+                "total_size": _human_size(sum(s for _, s in src_files.values())),
+            },
+            "destination_summary": {
+                "files": len(dst_files),
+                "top_level_folders": dst_dirs,
+                "total_size": _human_size(sum(s for _, s in dst_files.values())),
+                "free_space": _human_size(dst_usage.free),
+                "enough_space_for_missing": dst_usage.free > int(missing_bytes * 1.02),
+            },
+            "missing_count": len(missing),
+            "missing_total_size": _human_size(missing_bytes),
+            "missing_by_item_truncated": len(missing_grouped) > 60,
+            "missing_by_item": missing_grouped[:60],
+            "extra_in_destination_count": len(extra),
+            "extra_in_destination_size": _human_size(extra_bytes),
+            "extra_by_item_truncated": len(extra_grouped) > 40,
+            "extra_by_item": extra_grouped[:40],
+            "size_mismatch_count": len(size_mismatches),
+            "size_mismatches": size_mismatches[:20],
+        }
+
+    def copy_missing_files(self, args: dict[str, Any]) -> dict[str, Any]:
+        src = self.guard.resolve_path(args["source"], must_exist=True)
+        dst = self.guard.resolve_path(args["destination"], must_exist=True)
+        if not src.is_dir():
+            raise NotADirectoryError(f"Source is not a directory: '{args['source']}'")
+        if not dst.is_dir():
+            raise NotADirectoryError(f"Destination is not a directory: '{args['destination']}'")
+        if src == dst:
+            raise ValueError("Source and destination must be different directories.")
+
+        raw_include = args.get("include_items")
+        include_set: set[str] | None = None
+        if isinstance(raw_include, list) and raw_include and raw_include != ["*"]:
+            include_set = {str(x).strip().strip("/\\").lower() for x in raw_include if str(x).strip()}
+
+        src_files, _ = self._fast_scan_tree(src)
+        dst_files, _ = self._fast_scan_tree(dst)
+
+        to_copy: list[tuple[str, int]] = []
+        for k in sorted(src_files.keys() - dst_files.keys()):
+            rel, sz = src_files[k]
+            top = rel.split("/")[0].lower()
+            if include_set is not None and top not in include_set and rel.lower() not in include_set:
+                continue
+            to_copy.append((rel, sz))
+
+        total_bytes = sum(sz for _, sz in to_copy)
+        dst_free = shutil.disk_usage(dst).free
+        if total_bytes > 0 and dst_free <= int(total_bytes * 1.01):
+            raise OSError(
+                f"Insufficient free space on destination ({_human_size(dst_free)} free, need {_human_size(total_bytes)})."
+            )
+
+        if self.dry_run:
+            return {
+                "status": "dry_run",
+                "source": str(src),
+                "destination": str(dst),
+                "files_to_copy": len(to_copy),
+                "total_size": _human_size(total_bytes),
+                "sample_files": [r for r, _ in to_copy[:25]],
+            }
+
+        copied_count = 0
+        copied_bytes = 0
+        skipped_existing = 0
+        errors: list[str] = []
+
+        for rel, expected_sz in to_copy:
+            src_file = src / Path(rel)
+            dst_file = self.guard.resolve_path(dst / Path(rel), must_exist=False)
+            if dst_file.exists():
+                skipped_existing += 1
+                continue
+            try:
+                dst_file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(str(src_file), str(dst_file))
+                actual_sz = dst_file.stat().st_size
+                if actual_sz != expected_sz:
+                    errors.append(f"Size mismatch after copy: {rel} ({actual_sz} != {expected_sz})")
+                    continue
+                copied_count += 1
+                copied_bytes += actual_sz
+                self.executed_ops.append(
+                    {
+                        "action": "write_text_file",  # undo safely sends newly created backup file to Recycle Bin if desired
+                        "path": str(dst_file),
+                        "existed_before": False,
+                    }
+                )
+            except Exception as exc:
+                errors.append(f"{rel}: {type(exc).__name__}: {exc}")
+
+        return {
+            "status": "copied" if not errors else "copied_with_errors",
+            "source": str(src),
+            "destination": str(dst),
+            "files_copied": copied_count,
+            "copied_size": _human_size(copied_bytes),
+            "skipped_existing": skipped_existing,
+            "error_count": len(errors),
+            "errors": errors[:20],
+        }

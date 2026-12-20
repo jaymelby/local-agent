@@ -652,3 +652,63 @@ def test_web_cancel_run_and_foundry_discovery(tmp_path: Path) -> None:
     assert len(done_events) == 1
     assert done_events[0]["cancelled"] is True
     assert not (sandbox / "never_created").exists()
+
+
+def test_compare_directories_and_copy_missing_files_multi_root(tmp_path: Path) -> None:
+    primary = tmp_path / "primary_nas"
+    backup = tmp_path / "backup_ssd"
+    outside = tmp_path / "outside"
+    for d in (primary, backup, outside):
+        d.mkdir()
+
+    # Shared book (identical)
+    (primary / "BookA").mkdir()
+    (primary / "BookA" / "ch1.mp3").write_bytes(b"123456")
+    (backup / "BookA").mkdir()
+    (backup / "BookA" / "ch1.mp3").write_bytes(b"123456")
+
+    # Shared book with size mismatch (must NEVER be overwritten by copy_missing_files)
+    (primary / "BookDiff").mkdir()
+    (primary / "BookDiff" / "audio.m4b").write_bytes(b"ABCDEFGH")
+    (backup / "BookDiff").mkdir()
+    (backup / "BookDiff" / "audio.m4b").write_bytes(b"OLD")
+
+    # Missing books in backup
+    (primary / "BookNew1").mkdir()
+    (primary / "BookNew1" / "part1.mp3").write_bytes(b"NEW_DATA_1")
+    (primary / "BookNew2").mkdir()
+    (primary / "BookNew2" / "part1.mp3").write_bytes(b"NEW_DATA_2")
+
+    # Extra book only in backup (must NEVER be deleted)
+    (backup / "BackupOnly").mkdir()
+    (backup / "BackupOnly" / "old.mp3").write_bytes(b"KEEP_ME")
+
+    guard = PathGuard([primary, backup])
+    tools = FilesystemTools(guard, dry_run=False)
+
+    # Rejects unallowed directory
+    with pytest.raises(SafetyError):
+        tools.compare_directories({"source": str(primary), "destination": str(outside)})
+
+    # Compare accurately identifies missing, extra, and size mismatches
+    diff = tools.compare_directories({"source": str(primary), "destination": str(backup)})
+    assert diff["missing_count"] == 2
+    assert {x["item"] for x in diff["missing_by_item"]} == {"BookNew1", "BookNew2"}
+    assert diff["extra_in_destination_count"] == 1
+    assert diff["size_mismatch_count"] == 1
+    assert diff["destination_summary"]["enough_space_for_missing"] is True
+
+    # Selective copy with include_items copies only BookNew1
+    c1 = tools.copy_missing_files(
+        {"source": str(primary), "destination": str(backup), "include_items": ["BookNew1"]}
+    )
+    assert c1["files_copied"] == 1
+    assert (backup / "BookNew1" / "part1.mp3").read_bytes() == b"NEW_DATA_1"
+    assert not (backup / "BookNew2").exists()
+
+    # Copy all remaining missing copies BookNew2, preserves BookDiff & BackupOnly untouched
+    c2 = tools.copy_missing_files({"source": str(primary), "destination": str(backup)})
+    assert c2["files_copied"] == 1
+    assert (backup / "BookNew2" / "part1.mp3").read_bytes() == b"NEW_DATA_2"
+    assert (backup / "BookDiff" / "audio.m4b").read_bytes() == b"OLD"
+    assert (backup / "BackupOnly" / "old.mp3").read_bytes() == b"KEEP_ME"

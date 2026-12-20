@@ -81,6 +81,30 @@
     outline: none;
   }
   input[type="text"]:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  .root-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 4px; }
+  .root-chip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 11.5px;
+    font-family: var(--mono);
+  }
+  .root-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .root-chip button {
+    background: transparent;
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 13px;
+    padding: 0 3px;
+    line-height: 1;
+  }
+  .root-chip button:hover { color: var(--red); }
   .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
   .pill {
     font-size: 11px;
@@ -374,10 +398,12 @@
     </div>
 
     <div class="field">
-      <label class="section-label">Allowed Folder (Sandbox Root)</label>
+      <label class="section-label">Allowed Folders (Sandbox Roots)</label>
+      <div class="root-list" id="rootList"></div>
       <div class="input-row">
-        <input type="text" id="rootInput" />
-        <button class="btn" id="browseBtn" style="white-space:nowrap;" onclick="pickFolder()">Browse…</button>
+        <input type="text" id="rootInput" placeholder="Add folder path..." />
+        <button class="btn btn-xs" style="white-space:nowrap;" onclick="addTypedRoot()">+ Add</button>
+        <button class="btn btn-xs" id="browseBtn" style="white-space:nowrap;" onclick="pickFolder()">Browse…</button>
       </div>
       <div class="pill-row" id="rootPresets"></div>
     </div>
@@ -474,6 +500,7 @@ let serverStopped = false;
 let timerHandle = null;
 let runStartMs = 0;
 let cachedRecipes = [];
+let activeRoots = [];
 let editingRecipeName = null;
 
 function headers() {
@@ -617,10 +644,52 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 }
 
+function renderRoots() {
+  const listEl = document.getElementById("rootList");
+  listEl.innerHTML = "";
+  for (let i = 0; i < activeRoots.length; i++) {
+    const p = activeRoots[i];
+    const chip = document.createElement("div");
+    chip.className = "root-chip";
+    const span = document.createElement("span");
+    span.title = p;
+    span.textContent = p;
+    chip.appendChild(span);
+    if (activeRoots.length > 1) {
+      const rm = document.createElement("button");
+      rm.title = "Remove folder";
+      rm.textContent = "×";
+      rm.onclick = () => {
+        activeRoots = activeRoots.filter((_, idx) => idx !== i);
+        renderRoots();
+        applyConfig();
+      };
+      chip.appendChild(rm);
+    }
+    listEl.appendChild(chip);
+  }
+}
+
+function addRootPath(pathStr) {
+  const clean = (pathStr || "").trim();
+  if (!clean) return;
+  if (!activeRoots.some(r => r.toLowerCase() === clean.toLowerCase())) {
+    activeRoots.push(clean);
+  }
+  document.getElementById("rootInput").value = "";
+  renderRoots();
+  applyConfig();
+}
+
+function addTypedRoot() {
+  addRootPath(document.getElementById("rootInput").value);
+}
+
 function renderState(st) {
   cachedRecipes = st.recipes || [];
+  activeRoots = Array.isArray(st.allowed_roots) ? [...st.allowed_roots] : [];
+  renderRoots();
   document.getElementById("baseUrl").value = st.base_url || "";
-  document.getElementById("rootInput").value = (st.allowed_roots || [])[0] || "";
   document.getElementById("thinkingToggle").checked = st.enable_thinking === true;
   document.getElementById("dryRunToggle").checked = Boolean(st.dry_run);
 
@@ -645,7 +714,16 @@ function renderState(st) {
     const b = document.createElement("button");
     b.className = "pill";
     b.textContent = p.label;
-    b.onclick = () => { document.getElementById("rootInput").value = p.path; applyConfig(); };
+    b.title = "Click to switch to this folder (Shift+click to add alongside existing folders)";
+    b.onclick = (e) => {
+      if (e.shiftKey) {
+        addRootPath(p.path);
+      } else {
+        activeRoots = [p.path];
+        renderRoots();
+        applyConfig();
+      }
+    };
     presetsEl.appendChild(b);
   }
 
@@ -692,7 +770,7 @@ async function pickFolder() {
   btn.disabled = true;
   setStatus("Waiting for Windows folder picker...", false, "");
   try {
-    const cur = document.getElementById("rootInput").value.trim();
+    const cur = document.getElementById("rootInput").value.trim() || activeRoots[activeRoots.length - 1] || "";
     const r = await fetch("/api/pick-folder", {
       method: "POST",
       headers: headers(),
@@ -705,8 +783,7 @@ async function pickFolder() {
     }
     const data = await r.json();
     if (!data.cancelled && data.path) {
-      document.getElementById("rootInput").value = data.path;
-      await applyConfig();
+      addRootPath(data.path);
     } else {
       setStatus("Idle — ready", false, "");
     }
@@ -717,12 +794,17 @@ async function pickFolder() {
 
 async function applyConfig() {
   if (serverStopped) return;
+  const typed = document.getElementById("rootInput").value.trim();
+  if (typed && !activeRoots.some(r => r.toLowerCase() === typed.toLowerCase())) {
+    activeRoots.push(typed);
+    document.getElementById("rootInput").value = "";
+  }
   const custom = document.getElementById("modelCustom").value.trim();
   const model = custom || document.getElementById("modelSelect").value;
   const payload = {
     base_url: document.getElementById("baseUrl").value.trim(),
     model,
-    allowed_roots: [document.getElementById("rootInput").value.trim()],
+    allowed_roots: activeRoots,
     dry_run: document.getElementById("dryRunToggle").checked,
     enable_thinking: document.getElementById("thinkingToggle").checked,
   };
@@ -859,6 +941,12 @@ function formatAction(tool, args) {
   if (tool === "write_text_file") return `${args.path || ""}  (${(args.content || "").length} chars)`;
   if (tool === "write_clipboard") return `Windows clipboard (${(args.text || "").length} chars)`;
   if (tool === "open_path") return `${args.path || ""}  (${args.reveal_in_explorer ? "Explorer" : "default app"})`;
+  if (tool === "copy_missing_files") {
+    const scope = Array.isArray(args.include_items) && args.include_items.length
+      ? `${args.include_items.length} selected item(s)`
+      : "all missing files";
+    return `${args.source || ""}  ->  ${args.destination || ""} (${scope}, copy-only)`;
+  }
   return JSON.stringify(args);
 }
 

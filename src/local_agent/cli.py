@@ -36,6 +36,10 @@ def _format_action_cols(tool_name: str, args: dict[str, Any]) -> tuple[str, str]
     if tool_name == "open_path":
         how = "reveal in Explorer" if args.get("reveal_in_explorer") else "open in default app"
         return str(args.get("path", "")), f"({how})"
+    if tool_name == "copy_missing_files":
+        inc = args.get("include_items")
+        scope = f"{len(inc)} selected item(s)" if isinstance(inc, list) and inc else "all missing files"
+        return str(args.get("source", "")), f"-> {args.get('destination', '')} ({scope}, copy-only)"
     return json.dumps(args), ""
 
 
