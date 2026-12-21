@@ -338,11 +338,12 @@
     list-style: none;
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
+    gap: 6px;
   }
   details.activity-wrap > summary::-webkit-details-marker { display: none; }
-  details.activity-wrap > summary::before { content: "▸ "; color: var(--accent); margin-right: 4px; }
-  details.activity-wrap[open] > summary::before { content: "▾ "; }
+  details.activity-wrap > summary::before { content: "▸"; color: var(--accent); }
+  details.activity-wrap[open] > summary::before { content: "▾"; }
   details.activity-wrap[open] > summary { border-bottom: 1px solid var(--border); }
   .activity {
     padding: 8px 10px;
@@ -378,11 +379,12 @@
     list-style: none;
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
+    gap: 6px;
   }
   details.thought-wrap > summary::-webkit-details-marker { display: none; }
-  details.thought-wrap > summary::before { content: "▸ "; color: #a371f7; margin-right: 4px; }
-  details.thought-wrap[open] > summary::before { content: "▾ "; }
+  details.thought-wrap > summary::before { content: "▸"; color: #a371f7; }
+  details.thought-wrap[open] > summary::before { content: "▾"; }
   details.thought-wrap[open] > summary { border-bottom: 1px solid rgba(163,113,247,0.25); }
   .thought-body {
     padding: 8px 12px;
@@ -407,6 +409,16 @@
     white-space: pre-wrap;
     word-break: break-word;
     font-style: italic;
+  }
+  /* OpenUI chart breathing room (fit 5-7 bars cleanly without clipping) */
+  .openui-host .openui-horizontal-bar-chart-container-inner-wrapper,
+  .openui-host .openui-horizontal-bar-chart-container-inner {
+    height: auto !important;
+    max-height: 440px;
+  }
+  .openui-host .openui-horizontal-bar-chart-main-container {
+    height: auto !important;
+    max-height: 380px;
   }
 
   .answer-body { white-space: pre-wrap; word-break: break-word; }

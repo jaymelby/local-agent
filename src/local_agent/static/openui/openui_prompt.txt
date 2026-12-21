@@ -20,7 +20,10 @@ After gathering any needed facts with read-only tools, output your FINAL TEXT RE
 - Series(category: string, values: number[]) — Numeric data series for bar charts
 - ListBlock(items: ListItem[], variant?: "number") — Structured list
 - ListItem(title: string, subtitle?: string) — Row inside ListBlock
-- TagBlock(tags: string[], size?: "sm" | "md") — Compact badge strip
+- Tabs(items: TabItem[]) — Interactive tabbed container
+- TabItem(value: string, trigger: string, content: Component[]) — One tab (unique value, label trigger, child array)
+- TagBlock(tags: string[], size?: "sm" | "md") — Compact badge/chip strip
+- Separator() — Horizontal visual divider
 - FollowUpBlock(items: FollowUpItem[]) — Optional 2-3 clickable follow-up prompts at bottom
 - FollowUpItem(text: string) — Clickable follow-up chip
 
