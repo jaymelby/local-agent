@@ -274,6 +274,7 @@ class LocalLLMClient:
         *,
         on_token: Callable[[str, str], None] | None = None,
         cancel_event: threading.Event | None = None,
+        force_no_thinking: bool = False,
     ) -> TurnResponse:
         if cancel_event is not None and cancel_event.is_set():
             raise RunCancelledError("Cancelled by user.")
@@ -287,7 +288,7 @@ class LocalLLMClient:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
 
-        if self.config.enable_thinking is False:
+        if force_no_thinking or self.config.enable_thinking is False:
             kwargs["reasoning_effort"] = "none"
         elif self.config.enable_thinking is True:
             kwargs["reasoning_effort"] = "medium"

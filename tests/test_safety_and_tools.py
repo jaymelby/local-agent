@@ -1032,3 +1032,27 @@ def test_openui_local_bundle_csp_and_system_prompt(tmp_path: Path) -> None:
     assert calls_seen[0] is not None  # Stage 1 has tools
     assert calls_seen[1] is None  # Stage 2 OpenUI synthesis is tool-free
     assert res.final_answer.startswith("root = Card(")
+
+    # 4. Auto-recovery when model exhausts max_tokens inside <think> and returns empty content
+    rec_turns = iter(
+        [
+            TurnResponse(content="", thinking="long thought...", raw_finish_reason="length", latency_s=0.1, gen_tok_per_s=15.0),
+            TurnResponse(content="Recovered factual answer.", thinking="", latency_s=0.1, gen_tok_per_s=20.0),
+            TurnResponse(
+                content='root = Card([hdr])\nhdr = CardHeader("Recovered", "OK")',
+                thinking="",
+                latency_s=0.1,
+                gen_tok_per_s=20.0,
+            ),
+        ]
+    )
+    force_flags: list[bool] = []
+
+    def fake_recovery_chat(messages, tools=None, on_token=None, cancel_event=None, force_no_thinking=False):
+        force_flags.append(force_no_thinking)
+        return next(rec_turns)
+
+    state.agent.llm.chat = fake_recovery_chat  # type: ignore[method-assign]
+    res2 = state.agent.run("Complex dashboard")
+    assert force_flags == [False, True, True]
+    assert 'CardHeader("Recovered"' in res2.final_answer

@@ -320,7 +320,70 @@ class LocalAgent:
 
             if not turn.tool_calls:
                 final_answer = turn.content
-                if keep_history:
+                # Auto-recover if model burned all max_tokens inside <think> and returned empty content
+                if (
+                    not final_answer.strip()
+                    and not (cancel_event is not None and cancel_event.is_set())
+                ):
+                    rec_step = step + 1
+                    last_step = rec_step
+                    if emit:
+                        emit(
+                            {
+                                "type": "info",
+                                "message": (
+                                    f"Model returned empty content (finish_reason={turn.raw_finish_reason or 'unknown'}) — "
+                                    "retrying concise final answer without chain-of-thought..."
+                                ),
+                            }
+                        )
+                        emit({"type": "step_start", "step": rec_step, "model": f"{self.config.model} (recovery)"})
+                        rec_token_cb: Callable[[str, str], None] | None = (
+                            lambda kind, text, s=rec_step: emit(
+                                {"type": "token", "step": s, "kind": kind, "text": text}
+                            )
+                        )
+                    else:
+                        rec_token_cb = None
+                    rec_messages = list(messages) + [
+                        {
+                            "role": "user",
+                            "content": (
+                                "Now provide the concise, complete final answer directly based on the tool results above. "
+                                "Do not call any more tools."
+                            ),
+                        }
+                    ]
+                    try:
+                        rec_kwargs: dict[str, Any] = {"tools": None}
+                        if rec_token_cb is not None:
+                            rec_kwargs["on_token"] = rec_token_cb
+                        if cancel_event is not None:
+                            rec_kwargs["cancel_event"] = cancel_event
+                        try:
+                            rec_turn = self.llm.chat(rec_messages, force_no_thinking=True, **rec_kwargs)
+                        except TypeError:
+                            rec_turn = self.llm.chat(rec_messages, **rec_kwargs)
+                        total_latency += rec_turn.latency_s
+                        total_prompt += rec_turn.prompt_tokens
+                        total_completion += rec_turn.completion_tokens
+                        thinking_chars += len(rec_turn.thinking)
+                        if emit:
+                            emit(
+                                {
+                                    "type": "llm_done",
+                                    "step": rec_step,
+                                    "latency_s": rec_turn.latency_s,
+                                    "gen_tok_per_s": rec_turn.gen_tok_per_s,
+                                    "tool_call_count": 0,
+                                    "thinking": rec_turn.thinking,
+                                }
+                            )
+                        final_answer = rec_turn.content
+                        step = rec_step
+                    except RunCancelledError:
+                        cancelled = True
+                if keep_history and final_answer.strip():
                     messages.append({"role": "assistant", "content": final_answer})
                 if (
                     self.config.enable_openui
@@ -360,14 +423,15 @@ class LocalAgent:
                             },
                         ]
                         try:
-                            if ui_token_cb is not None and cancel_event is not None:
-                                ui_turn = self.llm.chat(
-                                    ui_messages, tools=None, on_token=ui_token_cb, cancel_event=cancel_event
-                                )
-                            elif ui_token_cb is not None:
-                                ui_turn = self.llm.chat(ui_messages, tools=None, on_token=ui_token_cb)
-                            else:
-                                ui_turn = self.llm.chat(ui_messages, tools=None)
+                            ui_kwargs: dict[str, Any] = {"tools": None}
+                            if ui_token_cb is not None:
+                                ui_kwargs["on_token"] = ui_token_cb
+                            if cancel_event is not None:
+                                ui_kwargs["cancel_event"] = cancel_event
+                            try:
+                                ui_turn = self.llm.chat(ui_messages, force_no_thinking=True, **ui_kwargs)
+                            except TypeError:
+                                ui_turn = self.llm.chat(ui_messages, **ui_kwargs)
                             total_latency += ui_turn.latency_s
                             total_prompt += ui_turn.prompt_tokens
                             total_completion += ui_turn.completion_tokens
@@ -508,8 +572,13 @@ class LocalAgent:
             self.history.record_run(user_prompt, list(self.guard.allowed_roots), new_ops)
 
         avg_tps = round(total_completion / total_latency, 2) if total_latency > 0 else 0.0
+        fallback_msg = (
+            "(Reached max_steps without a final text response.)"
+            if hit_max_steps
+            else "(Model hit token limit or returned an empty answer — try turning Thinking mode OFF.)"
+        )
         return AgentRunResult(
-            final_answer=final_answer or "(Reached max_steps without a final text response.)",
+            final_answer=final_answer or fallback_msg,
             steps=last_step if not hit_max_steps else self.config.max_steps,
             total_latency_s=round(total_latency, 2),
             total_prompt_tokens=total_prompt,
