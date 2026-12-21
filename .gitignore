@@ -16,3 +16,4 @@ wheels/
 .local_agent_index.db
 benchmark_*.json
 sandbox/
+openui-widget/node_modules/

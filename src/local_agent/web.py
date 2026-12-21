@@ -17,6 +17,7 @@ import httpx
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .agent import LocalAgent
@@ -35,6 +36,7 @@ class ConfigUpdate(BaseModel):
     dry_run: bool | None = None
     enable_thinking: bool | None = None
     enable_browser_tools: bool | None = None
+    enable_openui: bool | None = None
 
 
 class ProfileSaveRequest(BaseModel):
@@ -195,6 +197,8 @@ class WebBridgeState:
                 self.config.enable_thinking = upd.enable_thinking
             if upd.enable_browser_tools is not None:
                 self.config.enable_browser_tools = bool(upd.enable_browser_tools)
+            if upd.enable_openui is not None:
+                self.config.enable_openui = bool(upd.enable_openui)
             self.agent = self._make_agent()
             return self.snapshot()
 
@@ -224,6 +228,7 @@ class WebBridgeState:
         available_models = self.fetch_models()
         emb_model = self.config.embedding_model.lower()
         emb_ready = any(m.lower() == emb_model or "embed" in m.lower() for m in available_models)
+        openui_ready = (_STATIC_DIR / "openui" / "openui-bundle.js").is_file()
         return {
             "base_url": self.config.base_url,
             "model": self.config.model,
@@ -232,12 +237,15 @@ class WebBridgeState:
             "dry_run": self.config.dry_run,
             "enable_thinking": self.config.enable_thinking,
             "enable_browser_tools": self.config.enable_browser_tools,
+            "enable_openui": self.config.enable_openui,
+            "openui_available": openui_ready,
             "available_models": available_models,
             "health": {
                 "llm_connected": len(available_models) > 0,
                 "model_count": len(available_models),
                 "embeddings_available": emb_ready,
                 "browser_enabled": self.config.enable_browser_tools,
+                "openui_enabled": self.config.enable_openui and openui_ready,
             },
             "recipes": recipes,
             "profiles": self.profiles.list_profiles(),
@@ -272,6 +280,20 @@ def create_app(
         foundry_discoverer=foundry_discoverer,
     )
     app = FastAPI(title="local-agent localhost bridge", docs_url=None, redoc_url=None)
+    openui_dir = _STATIC_DIR / "openui"
+    if openui_dir.is_dir():
+        app.mount("/static/openui", StaticFiles(directory=str(openui_dir)), name="openui")
+
+    _LOCAL_ONLY_CSP = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; "
+        "font-src 'self' data:; "
+        "connect-src 'self'; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'"
+    )
 
     def _require_token(x_local_agent_token: str | None) -> None:
         if not x_local_agent_token or not secrets.compare_digest(x_local_agent_token, state.token):
@@ -282,7 +304,7 @@ def create_app(
         html_path = _STATIC_DIR / "index.html"
         html = html_path.read_text(encoding="utf-8")
         html = html.replace("__LOCAL_AGENT_TOKEN__", state.token)
-        return HTMLResponse(content=html)
+        return HTMLResponse(content=html, headers={"Content-Security-Policy": _LOCAL_ONLY_CSP})
 
     @app.get("/api/state")
     def get_state() -> dict[str, Any]:

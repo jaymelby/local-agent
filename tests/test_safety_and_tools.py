@@ -969,3 +969,66 @@ def test_ux_progress_callbacks_health_payload_and_ui_markup(tmp_path: Path) -> N
     assert r_exec.status_code == 200
     assert r_exec.json()["ok"] is True
     assert not (sandbox / "undo_preview_folder").exists()
+
+
+def test_openui_local_bundle_csp_and_system_prompt(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    from local_agent.config import AgentConfig
+    from local_agent.web import create_app
+
+    sandbox = seed_sandbox(tmp_path / "sandbox", reset=True)
+    cfg = AgentConfig(
+        allowed_roots=[sandbox],
+        history_file=tmp_path / "hist.json",
+        enable_windows_tools=False,
+        enable_openui=False,
+    )
+    app, state = create_app(cfg, profiles_file=tmp_path / "profiles.json")
+    client = TestClient(app)
+    hdrs = {"X-Local-Agent-Token": state.token}
+
+    # 1. Strict local-only Content-Security-Policy prevents any outbound remote traffic
+    r_index = client.get("/")
+    assert r_index.status_code == 200
+    csp = r_index.headers.get("content-security-policy", "")
+    assert "connect-src 'self'" in csp
+    assert "default-src 'self'" in csp
+    assert "/static/openui/openui-bundle.js" in r_index.text
+    assert "openuiToggle" in r_index.text
+
+    # 2. Local OpenUI bundle assets are served directly from localhost
+    assert client.get("/static/openui/openui-bundle.js").status_code == 200
+    assert client.get("/static/openui/openui-bundle.css").status_code == 200
+
+    # 3. Toggling enable_openui enables the tool-free OpenUI synthesis pass (Stage 2)
+    from local_agent.client import TurnResponse
+
+    r_on = client.post("/api/config", headers=hdrs, json={"enable_openui": True})
+    assert r_on.status_code == 200
+    assert r_on.json()["enable_openui"] is True
+    assert r_on.json()["health"]["openui_enabled"] is True
+    assert "openui-lang" in state.agent._load_openui_prompt()
+
+    calls_seen: list[object] = []
+    mock_turns = iter(
+        [
+            TurnResponse(content="Top files: a.txt (10 MB), b.txt (5 MB).", thinking="", latency_s=0.1, gen_tok_per_s=20.0),
+            TurnResponse(
+                content='root = Card([hdr])\nhdr = CardHeader("Top Files", "Summary")',
+                thinking="",
+                latency_s=0.1,
+                gen_tok_per_s=20.0,
+            ),
+        ]
+    )
+
+    def fake_chat(messages, tools=None, on_token=None, cancel_event=None):
+        calls_seen.append(tools)
+        return next(mock_turns)
+
+    state.agent.llm.chat = fake_chat  # type: ignore[method-assign]
+    res = state.agent.run("Summarize files")
+    assert len(calls_seen) == 2
+    assert calls_seen[0] is not None  # Stage 1 has tools
+    assert calls_seen[1] is None  # Stage 2 OpenUI synthesis is tool-free
+    assert res.final_answer.startswith("root = Card(")

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 from .client import LocalLLMClient, RunCancelledError, TurnResponse
@@ -129,6 +130,12 @@ class LocalAgent:
             specs.extend(self.browser_tools.specs())
         self._tool_map: dict[str, ToolSpec] = {s.name: s for s in specs}
         self._openai_tools: list[dict[str, Any]] = [s.to_openai_tool() for s in specs]
+
+    def _load_openui_prompt(self) -> str:
+        prompt_path = Path(__file__).resolve().parent / "static" / "openui" / "openui_prompt.txt"
+        if prompt_path.is_file():
+            return prompt_path.read_text(encoding="utf-8").strip()
+        return ""
 
     def _build_system_prompt(self) -> str:
         roots = ", ".join(str(r) for r in self.guard.allowed_roots)
@@ -315,6 +322,71 @@ class LocalAgent:
                 final_answer = turn.content
                 if keep_history:
                     messages.append({"role": "assistant", "content": final_answer})
+                if (
+                    self.config.enable_openui
+                    and final_answer.strip()
+                    and not (cancel_event is not None and cancel_event.is_set())
+                ):
+                    openui_spec = self._load_openui_prompt()
+                    if openui_spec:
+                        ui_step = step + 1
+                        last_step = ui_step
+                        if emit:
+                            emit({"type": "info", "message": "Synthesizing interactive OpenUI layout..."})
+                            emit(
+                                {
+                                    "type": "step_start",
+                                    "step": ui_step,
+                                    "model": f"{self.config.model} (OpenUI)",
+                                }
+                            )
+                            ui_token_cb: Callable[[str, str], None] | None = (
+                                lambda kind, text, s=ui_step: emit(
+                                    {"type": "token", "step": s, "kind": kind, "text": text}
+                                )
+                            )
+                        else:
+                            ui_token_cb = None
+                        ui_messages = [
+                            {"role": "system", "content": openui_spec},
+                            {
+                                "role": "user",
+                                "content": (
+                                    f"User request: {user_prompt}\n\n"
+                                    "Convert the verified factual answer below into a clean, accurate openui-lang Card. "
+                                    "Use ONLY facts and numbers present below — never invent numbers.\n\n"
+                                    f"{final_answer}"
+                                ),
+                            },
+                        ]
+                        try:
+                            if ui_token_cb is not None and cancel_event is not None:
+                                ui_turn = self.llm.chat(
+                                    ui_messages, tools=None, on_token=ui_token_cb, cancel_event=cancel_event
+                                )
+                            elif ui_token_cb is not None:
+                                ui_turn = self.llm.chat(ui_messages, tools=None, on_token=ui_token_cb)
+                            else:
+                                ui_turn = self.llm.chat(ui_messages, tools=None)
+                            total_latency += ui_turn.latency_s
+                            total_prompt += ui_turn.prompt_tokens
+                            total_completion += ui_turn.completion_tokens
+                            thinking_chars += len(ui_turn.thinking)
+                            if emit:
+                                emit(
+                                    {
+                                        "type": "llm_done",
+                                        "step": ui_step,
+                                        "latency_s": ui_turn.latency_s,
+                                        "gen_tok_per_s": ui_turn.gen_tok_per_s,
+                                        "tool_call_count": 0,
+                                        "thinking": ui_turn.thinking,
+                                    }
+                                )
+                            if "root = Card(" in ui_turn.content or "root=Card(" in ui_turn.content:
+                                final_answer = ui_turn.content
+                        except RunCancelledError:
+                            cancelled = True
                 break
 
             assistant_msg: dict[str, Any] = {

@@ -1,0 +1,22 @@
+{
+  "name": "local-agent-openui-widget",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build && node scripts/export-prompt.mjs"
+  },
+  "dependencies": {
+    "@openuidev/react-headless": "^0.20.7",
+    "@openuidev/react-lang": "^1.3.1",
+    "@openuidev/react-ui": "^0.20.7",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^3.25.0",
+    "zustand": "^4.5.5"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.5.0",
+    "vite": "^6.3.0"
+  }
+}
